@@ -19,27 +19,14 @@
           $scope.plugin = _plugin
           $scope.schema = _schema.data
           $log.debug("Plugin",$scope.plugin)
-          //$log.debug("Schema",$scope.schema)
+          $log.debug("Schema",$scope.schema)
           //$log.debug("Options", options)
           $scope.close = close
 
 
-
-          // Populate resolved config values
-          Object.keys(options).forEach(function(item){
-              var value = _.get(_plugin,item)
-
-              if($scope.plugin.name == 'datadog' && item == 'config.metrics') {
-                  if(Object.keys(value).length == 0) {
-                      options[item].value = []
-                  }else{
-                      options[item].value = $scope.plugin.config.metrics
-                  }
-              }else{
-                  options[item].value = value
-              }
-
-          })
+          $scope.humanizeLabel = function(key) {
+              return key.split("_").join(" ")
+          }
 
 
           // Monkey patch to help with transition
@@ -48,22 +35,27 @@
               consumer_id : $scope.plugin.consumer_id
           })
           $scope.description = $scope.data.meta ? $scope.data.meta.description : 'Configure the Plugin according to your specifications and add it to the API'
-          Object.keys($scope.data.fields).forEach(function(item){
-              var value = _.get(_plugin.config,item)
 
-              if($scope.data.fields[item].type === 'array'
-                  && value !== null && typeof value === 'object' && !Object.keys(value).length) {
-                  value = []
-              }
+          function assignValues(fields,prefix) {
+              Object.keys(fields).forEach(function (item) {
 
-              $scope.data.fields[item].value = value
-              $scope.data.fields[item].help = options[item].help
+                  if(fields[item].schema) {
+                      assignValues(fields[item].schema.fields,item)
+                  }else{
+                      var path = prefix ? prefix + "." + item : item;
+                      var value = _.get(_plugin.config, path)
 
-          })
-          $log.debug("data",$scope.data)
+                      if (fields[item].type === 'array'
+                          && value !== null && typeof value === 'object' && !Object.keys(value).length) {
+                          value = []
+                      }
+                      fields[item].value = value
+                      fields[item].help = _.get(options,path) ? _.get(options,path).help : ''
+                  }
+              })
+          }
 
-          $scope.plugin.options = options
-
+          assignValues($scope.data.fields);
 
 
           $scope.updatePlugin = function() {
@@ -80,15 +72,29 @@
               }
 
 
-              for(var key in $scope.data.fields) {
+              function createConfig(fields,prefix) {
 
-                  if($scope.data.fields[key].value instanceof Array) {
-                      // Transform to comma separated string
-                      data['config.' + key] = $scope.data.fields[key].value.join(",")
-                  }else{
-                      data['config.' + key] = $scope.data.fields[key].value
-                  }
+                  Object.keys(fields).forEach(function (key) {
+                      if(fields[key].schema) {
+                          createConfig(fields[key].schema.fields,key)
+                      }else{
+                          var path = prefix ? prefix + "." + key : key;
+                          if (fields[key].value instanceof Array) {
+                              // Transform to comma separated string
+                              data['config.' + path] = fields[key].value.join(",")
+                          } else {
+                              data['config.' + path] = fields[key].value
+                          }
+                      }
+
+
+                  })
+
               }
+
+              createConfig($scope.data.fields);
+
+              console.log("adsasdasdasdasd",data)
 
               PluginsService.update(_plugin.id,data)
                   .then(function(res){
