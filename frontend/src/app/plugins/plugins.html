@@ -25,7 +25,7 @@
     <div class="table-responsive col-md-12">
         <table class="table table-hover table-striped">
             <tr>
-                <th width="1">Enabled</th>
+                <th width="1"></th>
                 <th>Name</th>
                 <th>API</th>
                 <th>Consumer</th>
@@ -37,13 +37,18 @@
                     dir-paginate="item in plugins.data | orderBy:'created_at':true | itemsPerPage: 25 | filter : search">
                 <td>
                     <input
+                            uib-tooltip="{{item.enabled ? 'Enabled' : 'Disabled'}}"
                             ng-change="updatePlugin(item)"
                             ng-model="item.enabled"
                             type="checkbox"/>
                 </td>
                 <th>{{item.name}}</th>
-                <td>{{item.api_id || 'All APIs'}}</td>
-                <td>{{item.consumer_id || 'All consumers'}}</td>
+                <td>
+                    {{item.api_id || 'All APIs'}}</td>
+                <td>
+                    <a data-ng-if="item.consumer_id" data-ui-sref="consumers.edit({id:item.consumer_id})">{{item.consumer_id}}</a>
+                    <span data-ng-if="!item.consumer_id" >All consumers</span>
+                </td>
                 <td>{{item.created_at | date : format : timezone}}</td>
 
                 <td>
