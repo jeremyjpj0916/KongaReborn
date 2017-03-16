@@ -25,7 +25,10 @@
           $scope.submit = function() {
 
               $scope.busy = true
-              Upstream.create(angular.copy($scope.upstream))
+              var data = angular.copy($scope.upstream)
+              delete data.token
+              $log.debug("data",data)
+              Upstream.create(data)
                   .then(
                       function onSuccess(result) {
                           $log.debug("AddUpstreamModalController:created upstream",result)
