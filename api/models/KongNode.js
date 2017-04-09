@@ -31,6 +31,10 @@ var defaultModel = _.merge(_.cloneDeep(require('../base/Model')), {
       required : true,
       defaultsTo : '0-10-x'
     },
+    health_checks : {
+      type : 'boolean',
+      defaultsTo : false
+    },
     active: {
       type: 'boolean',
       required : true,
