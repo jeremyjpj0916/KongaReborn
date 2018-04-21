@@ -73,6 +73,12 @@
                             _route : function() {
                                 return $scope.route;
                             },
+                            _service : function() {
+                                return null;
+                            },
+                            _api : function() {
+                                return null;
+                            },
                             _consumer : function() {
                                 return null;
                             },
