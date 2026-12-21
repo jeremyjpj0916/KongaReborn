@@ -970,3 +970,138 @@ aside .close-drawer:hover:not(:disabled) {
 .auth-label {
   text-transform: none;
 }
+
+/* Keep deep schema branches readable on narrow screens. */
+dialog:has(.fields) {
+  width: min(740px, 96%);
+}
+.field-group {
+  border: 1px solid var(--stroke);
+  background: color-mix(in srgb, var(--control) 48%, var(--surface));
+  border-radius: 10px;
+  padding: 0 14px;
+  min-width: 0;
+}
+.field-group[open] {
+  border-color: color-mix(in srgb, var(--teal) 36%, var(--stroke));
+  padding-bottom: 10px;
+}
+.field-group summary {
+  margin: 0;
+  padding: 13px 0;
+  overflow-wrap: anywhere;
+}
+.field-group summary::first-letter {
+  text-transform: uppercase;
+}
+.field-group .field {
+  margin: 10px 0;
+}
+.field-group .field-group .field-group {
+  padding-inline: 9px;
+  border-right: 0;
+}
+.field-group .field-group .field-group .field-group {
+  padding-inline: 5px 0;
+}
+.field .help {
+  color: var(--gray);
+  vertical-align: middle;
+  margin-left: 5px;
+  width: 14px;
+  height: 14px;
+}
+.group-type,
+.row-controls span {
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--gray);
+}
+.group-type {
+  float: right;
+  margin: 2px 0 0 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.field .guide,
+.schema-note {
+  color: var(--gray);
+  font-size: 12px;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.field .required,
+.field.invalid > div > label {
+  color: var(--alert);
+}
+.collection-row {
+  padding: 10px 12px 1px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--stroke);
+  margin-bottom: 10px;
+}
+.row-controls {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.row-controls span {
+  margin-right: auto;
+}
+.row-controls .icon {
+  padding: 5px;
+  height: 30px;
+  width: 30px;
+}
+.field-group .add-entry,
+.field-group .clear-entry {
+  padding: 7px 10px;
+  font-size: 12px;
+  margin: 4px 8px 0 0;
+}
+.field-group .add-entry {
+  color: var(--teal);
+}
+.field-group .clear-entry {
+  color: var(--gray);
+  background: transparent;
+}
+.advanced {
+  margin-block: 16px;
+}
+.field.invalid > div > :is(select, textarea),
+.field.invalid > div > .line > input {
+  border-color: var(--alert);
+}
+@media (max-width: 600px) {
+  .fields {
+    padding: 12px;
+  }
+  .field-group {
+    padding-inline: 7px;
+  }
+  .collection-row {
+    padding-inline: 6px;
+  }
+  .group-type {
+    float: none;
+    display: inline-block;
+  }
+}
+
+.field-preview {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 50%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-left: 12px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text);
+}

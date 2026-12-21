@@ -42,7 +42,14 @@ run_gateway() {
   for _ in {1..60}; do
     if curl -sf "$url/status" >/dev/null; then
       node test/live.js "$url" "$mode"
-      if [ "$mode" = postgres ]; then DISPOSABLE_GATEWAY="$url" npm run test:ui; fi
+      if [ "$mode" = postgres ]; then
+        DISPOSABLE_GATEWAY="$url" npm run test:ui -- --grep-invert "capture the storefront gallery"
+        if [ -n "${GALLERY_DIR:-}" ]; then
+          DISPOSABLE_GATEWAY="$url" npm run test:ui -- test/gallery.spec.js --workers=1
+        fi
+      else
+        DISPOSABLE_GATEWAY="$url" npm run test:ui -- test/schema-matrix.spec.js
+      fi
       docker rm -fv "$name" >/dev/null
       if [ "$mode" = postgres ]; then
         docker rm -fv "$name-db" >/dev/null

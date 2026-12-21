@@ -59,7 +59,14 @@ jobs:
       - if: matrix.node == 24
         run: |
           npx playwright install --with-deps chromium --only-shell
-          npm run test:gateway
+          GALLERY_DIR="$RUNNER_TEMP/gallery" npm run test:gateway
+      - uses: actions/upload-artifact@v7
+        if: matrix.node == 24 && !cancelled()
+        with:
+          name: populated-gateway
+          path: ${{ runner.temp }}/gallery/*.png
+          if-no-files-found: warn
+          retention-days: 7
 
   # Never grant write permissions to PR tests. Publish the same bytes that passed CI.
   publish:

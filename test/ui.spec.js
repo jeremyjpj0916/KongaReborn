@@ -35,7 +35,9 @@ test('manage services and plugins on a disposable gateway', async ({ browser }) 
     await page.locator('[id="config.minute"]').fill('10')
     await page.locator('[id="config.policy"]').selectOption('local')
     await button('Create plugin').click()
-    await expect(button('rate-limiting')).toBeVisible()
+    await expect(button('rate-limiting').or(page.locator('dialog [role=alert]'))).toHaveText(
+      'rate-limiting',
+    )
     await link('Overview').click()
     await expect(page.locator('.chips')).toContainText('rate-limiting')
     await page.goBack()

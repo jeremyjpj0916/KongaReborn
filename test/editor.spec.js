@@ -217,9 +217,19 @@ test('base schema retry restores fields and a string list containing commas', as
   await button(page, 'Edit').click()
   await expect(page.getByRole('alert')).toBeVisible()
   await button(page, 'Form').click()
-  const tags = page.locator('#tags')
-  const values = JSON.parse(await tags.inputValue())
-  await tags.fill(JSON.stringify([...values, 'three']))
+  await page.locator('details[data-path="tags"] > summary').click()
+  await expect(page.locator('[id="tags.0"]')).toHaveValue('one,two')
+  await button(page, 'Add to tags').click()
+  await page.locator('[id="tags.1"]').fill('three')
+  await page.locator('[id="tags.0"]').fill('')
+  await button(page, 'JSON').click()
+  expect(JSON.parse(await page.getByLabel('JSON', { exact: true }).inputValue()).tags).toEqual([
+    '',
+    'three',
+  ])
+  await button(page, 'Form').click()
+  await page.locator('details[data-path="tags"] > summary').click()
+  await page.locator('[id="tags.0"]').fill('one,two')
   await save(page)
   expect(gateway.writes[0].payload).toEqual({ tags: ['one,two', 'three'] })
 })
@@ -249,4 +259,216 @@ test('key set picker uses the registered path and follows manual UUID edits', as
   await expect(input).toHaveValue(second)
   await save(page)
   expect(gateway.writes[0].payload).toEqual({ set: { id: second } })
+})
+
+test('a new plugin schema renders nested arrays, editable maps, constraints and help', async ({
+  gateway,
+}) => {
+  const page = await gateway.open('Plugins')
+  const base = gateway.get['/plugins'].data[0]
+  const config = {
+    mode: 'local',
+    pools: [
+      { name: 'east', weight: 1, extra: false },
+      { name: 'west', weight: 2 },
+    ],
+    labels: { a: 'one', b: 'two' },
+    vendor: { flag: true },
+  }
+  gateway.get['/plugins'] = { data: [{ ...base, config }] }
+  gateway.get['/schemas/plugins/rate-limiting'] = {
+    fields: [
+      {
+        config: {
+          type: 'record',
+          fields: [
+            { mode: { type: 'string', one_of: ['local', 'remote'], default: 'local' } },
+            { endpoint: { type: 'string', description: 'Remote endpoint hostname' } },
+            {
+              pools: {
+                type: 'array',
+                elements: {
+                  type: 'record',
+                  fields: [
+                    { name: { type: 'string', required: true } },
+                    { weight: { type: 'integer', between: [1, 10] } },
+                  ],
+                },
+              },
+            },
+            { labels: { type: 'map', keys: { type: 'string' }, values: { type: 'string' } } },
+            { vendor: { type: 'future_type' } },
+          ],
+        },
+      },
+    ],
+    entity_checks: [
+      {
+        conditional: {
+          if_field: 'config.mode',
+          if_match: { eq: 'remote' },
+          then_field: 'config.endpoint',
+          then_match: { required: true },
+        },
+      },
+    ],
+  }
+  await button(page, 'Refresh').click()
+  await button(page, 'Edit').click()
+  const input = (path) => page.locator('[id="config.' + path + '"]')
+  const expand = (path) => page.locator('details[data-path="config.' + path + '"] > summary').click()
+  await expect(page.getByText('Remote endpoint hostname')).toBeVisible()
+  await expect(page.locator('label[for="config.endpoint"]')).toHaveAttribute(
+    'title',
+    'Remote endpoint hostname',
+  )
+  await expect(page.getByText('Default local', { exact: true })).toBeVisible()
+  await expect(page.locator('.schema-note')).toContainText('future_type')
+  await input('mode').selectOption('remote')
+  await button(page, 'Save changes').click()
+  await expect(page.getByRole('alert')).toContainText('config.endpoint')
+  await expect(input('endpoint')).toBeFocused()
+  await input('endpoint').fill('west.example.org')
+  await expand('pools')
+  await button(page, 'Move config.pools 1 down').click()
+  await expand('pools.1')
+  await expect(input('pools.1.name')).toHaveValue('east')
+  await input('pools.1.weight').fill('15')
+  await expand('pools')
+  await button(page, 'Save changes').click()
+  await expect(input('pools.1.weight')).toBeFocused()
+  await input('pools.1.weight').fill('3')
+  await button(page, 'Remove config.pools 1').click()
+  await button(page, 'Add to config.pools').click()
+  await expand('pools.1')
+  await input('pools.1.name').fill('central')
+  await expand('labels')
+  await button(page, 'Remove config.labels 1').click()
+  await button(page, 'Add to config.labels').click()
+  await page.locator('[id="map-key:config.labels.1"]').fill('b')
+  await button(page, 'JSON').click()
+  await expect(page.getByRole('alert')).toContainText('unique')
+  await page.locator('[id="map-key:config.labels.1"]').fill('c')
+  await input('labels.1').fill('three')
+  await button(page, 'Move config.labels 2 up').click()
+  await expect(page.locator('[id="map-key:config.labels.0"]')).toHaveValue('c')
+  expect(gateway.writes).toHaveLength(0)
+  await button(page, 'JSON').click()
+  const json = JSON.parse(await page.getByLabel('JSON', { exact: true }).inputValue())
+  expect(json.config.vendor).toEqual(config.vendor)
+  await button(page, 'Form').click()
+  await save(page)
+  expect(gateway.writes[0].payload).toEqual({
+    config: {
+      mode: 'remote',
+      endpoint: 'west.example.org',
+      pools: [{ name: 'east', weight: 3, extra: false }, { name: 'central' }],
+      labels: { b: 'two', c: 'three' },
+    },
+  })
+})
+
+test('map key and value errors reveal the correct row even with dotted keys', async ({ gateway }) => {
+  gateway.get['/schemas/services'] = {
+    fields: [
+      {
+        labels: {
+          type: 'map',
+          len_max: 1,
+          keys: { type: 'string', len_min: 2 },
+          values: { type: 'string', len_min: 2 },
+        },
+      },
+    ],
+  }
+  gateway.get['/services'].data[0].labels = { 'old.key': 'ok' }
+  const page = await gateway.open('Services')
+  await button(page, 'Edit').click()
+  const expand = () => page.locator('details[data-path="labels"] > summary').click()
+  await page.locator('details.advanced > summary').click()
+  await expand()
+  const key = page.locator('[id="map-key:labels.0"]')
+  const value = page.locator('[id="labels.0"]')
+  await key.fill('a')
+  await expand()
+  await button(page, 'Save changes').click()
+  await expect(key).toBeFocused()
+  await key.fill('new.key')
+  await value.fill('x')
+  await expand()
+  await button(page, 'Save changes').click()
+  await expect(value).toBeFocused()
+  await value.fill('valid')
+  await save(page)
+  expect(gateway.writes[0].payload).toEqual({ labels: { 'new.key': 'valid' } })
+})
+
+test('plugin-specific constraints override base fields before submitting', async ({ gateway }) => {
+  gateway.get['/schemas/plugins/rate-limiting'].fields.push({
+    consumer: { type: 'foreign', reference: 'consumers', eq: null },
+  })
+  const page = await gateway.open('Plugins')
+  await button(page, 'Edit').click()
+  await page.locator('#consumer').fill(crypto.randomUUID())
+  await button(page, 'Save changes').click()
+  await expect(page.getByRole('alert')).toContainText('consumer')
+  expect(gateway.writes).toHaveLength(0)
+})
+
+test('pasting a public key in a new nested PEM record preserves line breaks', async ({ gateway }) => {
+  gateway.get['/keys'] = { data: [] }
+  gateway.get['/schemas/keys'] = {
+    fields: [{ pem: { type: 'record', fields: [{ public_key: { type: 'string' } }] } }],
+  }
+  const page = await gateway.open('Keys')
+  await button(page, 'Add key').click()
+  await page.locator('details[data-path="pem"] > summary').click()
+  const text = 'example first line\nsecond line\n'
+  await page.locator('textarea[id="pem.public_key"]').fill(text)
+  await button(page, 'Create key').click()
+  await expect(page.locator('dialog')).toHaveCount(0)
+  expect(gateway.writes[0].payload).toEqual({ pem: { public_key: text } })
+})
+
+test('raw JSON follows the same plugin scope restrictions as the form', async ({ gateway }) => {
+  gateway.get['/schemas/plugins/rate-limiting'].fields.push({ service: { type: 'foreign', eq: null } })
+  const page = await gateway.open('Services')
+  await page.getByRole('row').filter({ hasText: 'shop' }).getByText('Plugins').click()
+  await button(page, 'Add plugin').click()
+  await page.locator('#plugin').selectOption('rate-limiting')
+  await expect(page.getByRole('alert')).toContainText('cannot be assigned')
+  await button(page, 'JSON').click()
+  await page
+    .getByLabel('JSON', { exact: true })
+    .fill(JSON.stringify({ name: 'rate-limiting', config: { minute: 10 } }))
+  await button(page, 'Create plugin').click()
+  await expect(page.getByRole('alert')).toContainText('cannot be assigned')
+  expect(gateway.writes).toHaveLength(0)
+})
+
+test('record properties named key have separate focus targets from map keys', async ({ gateway }) => {
+  gateway.get['/schemas/services'] = {
+    fields: [
+      {
+        labels: {
+          type: 'map',
+          values: { type: 'record', fields: [{ key: { type: 'string', len_min: 2 } }] },
+        },
+      },
+    ],
+  }
+  gateway.get['/services'].data[0].labels = { first: { key: 'valid' } }
+  const page = await gateway.open('Services')
+  await button(page, 'Edit').click()
+  await page.locator('details.advanced > summary').click()
+  await page.locator('details[data-path="labels"] > summary').click()
+  const record = page.locator('details[data-path="labels.0"] > summary')
+  await record.click()
+  const input = page.locator('[id="labels.0.key"]')
+  await input.fill('a')
+  await record.click()
+  await button(page, 'Save changes').click()
+  await expect(input).toBeFocused()
+  await expect(page.locator('[id="map-key:labels.0"]')).toHaveValue('first')
+  expect(gateway.writes).toHaveLength(0)
 })

@@ -40,6 +40,32 @@ For Docker, configure `.env` with a URL reachable **from the container**. Use th
 
 Read [Migration and limitations](docs/migration.md) before switching from Konga or attempting a restore.
 
+## Editing gateway configuration
+
+The editor uses the connected gateway’s entity and plugin schemas. New fields on supported entities appear in the form or under **Advanced fields**. Expand a record such as **Healthchecks → Passive → Unhealthy** to edit individual values. Lists and maps have add, remove and reorder controls. Kong determines the order of map keys when the data is reloaded.
+
+Field descriptions, defaults and constraints come from the schema when supplied. The editor checks required values, types, ranges, lengths, allowed values, duplicate set members and supported conditional rules. Kong performs the final validation, including custom plugin rules and Lua patterns. Use **JSON** for advanced edits or when a schema is unavailable. Unknown field types use a JSON control so their values can still be edited.
+
+## Gallery
+
+Follow checkout traffic through a sample storefront on Kong OSS 3.9.5.
+
+**Services** · Compare backend URLs and tags, then open the routes for `checkout` from its row.
+
+![Six storefront services with their destinations, tags and links to routes and plugins](docs/gallery/services.png)
+
+**Route editor** · See how the `submit-order` route matches requests by host, path and HTTP method. Kong’s schema supplies the form fields.
+
+![Edit route form for POST requests to shop.example.org/v1/orders](docs/gallery/route-editor.png)
+
+**Upstream editor** · Expand the nested passive health checks and inspect the threshold for HTTP failures.
+
+![Kong upstream form with nested health check thresholds](docs/gallery/health-checks.png)
+
+**Target health** · Check which checkout servers Kong can send traffic to. One target has been marked unhealthy for this example.
+
+![Checkout upstream with four healthy targets and one unhealthy target](docs/gallery/target-health.png)
+
 ## Compatibility
 
 The [live test suite](test/live.js) runs against disposable Docker containers. These are the exact images checked for this beta.
@@ -83,7 +109,7 @@ Node entries also accept `token`, `kong_api_key` and `authorization` for the Kon
 ## API performance
 
 - List views request 25 records and follow opaque offsets only when needed. Selecting a row reuses the returned data. Related records load on demand.
-- Identical concurrent GETs share a single request per connection. Entity pages are never retained after completion. The server caches node metadata for 30 seconds and schemas for five minutes. Plugin writes invalidate node metadata.
+- Identical concurrent GETs share a single request per connection. Entity pages are never retained after completion. The server caches node metadata for 30 seconds and schemas for five minutes. Plugin writes invalidate node metadata. A metadata refresh clears cached schemas when the gateway version, edition, router flavor or plugin inventory changes.
 - The overview polls status every ten seconds and refreshes metadata every 30 seconds while visible. Moving to another view stops polling. Snapshot exports start with pages of 100 and reduce the page size for large responses with up to four concurrent workers and wait for all nested targets.
 - The server uses Node's pooled fetch transport with a 12-second timeout. It rejects redirects and forwards only supported paths and configured gateway credentials.
 
@@ -97,7 +123,17 @@ npx playwright install chromium --only-shell
 npm run test:gateway
 ```
 
-The last command requires Bash, curl, OpenSSL and Docker. It bootstraps disposable gateways, runs the browser test on PostgreSQL-backed OSS and removes its containers. To test one DB-less release, run `npm run test:gateway -- kong/kong-gateway:3.16.0.5`. Rebuild after changing the UI. CI also checks Node 24 and 26. Run `bash test/compose.sh` with Docker Compose to exercise the runtime image, authenticated assets, gateway changes and connection errors.
+The last command requires Bash, curl, OpenSSL and Docker. Chromium also exercises nested edits using the upstream and Request Transformer schemas fetched from every gateway in the matrix. Those tests inspect the submitted payload through a test server, so DB-less gateways receive only reads. It bootstraps disposable gateways, runs the browser test on PostgreSQL-backed OSS and removes its containers. To test one DB-less release, run `npm run test:gateway -- kong/kong-gateway:3.16.0.5`. Rebuild after changing the UI. CI also checks Node 24 and 26. Run `bash test/compose.sh` with Docker Compose to exercise the runtime image, authenticated assets, gateway changes and connection errors.
+
+### Refresh the gallery
+
+After building the UI and installing Chromium, run the following command.
+
+```sh
+GALLERY_DIR=docs/gallery npm run test:gateway -- kong:3.9.5 postgres
+```
+
+The [gallery spec](test/gallery.spec.js) runs separately after the normal tests. It creates temporary storefront data on the disposable gateway, captures four browser views and removes its entries in reverse order.
 
 ## Credits
 

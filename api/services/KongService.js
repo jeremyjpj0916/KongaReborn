@@ -22,6 +22,11 @@ function validPluginList(names) {
   return names === undefined || (Array.isArray(names) && names.every(isText))
 }
 
+function availablePlugins(info) {
+  const available = info.plugins?.available_on_server
+  return Array.isArray(available) ? available : Object.keys(available ?? {})
+}
+
 function validateInfo(info) {
   if (!isText(info?.version) || !/^3\.\d+\.\d+(?:\.\d+)*(?:[-+][\w.+-]+)?$/.test(info.version))
     throw new GatewayError(502, 'This console requires the Kong Gateway 3.x Admin API')
@@ -88,6 +93,7 @@ async function readBody(response) {
 export class KongService {
   #pending = new Map()
   #cache = new Map()
+  #schemaKey
   constructor(node, transport = fetch) {
     this.node = node
     this.transport = transport
@@ -134,6 +140,25 @@ export class KongService {
     }
   }
 
+  #updateSchemaKey(info) {
+    // Keep the last successful key across metadata expiry, forced refreshes and plugin writes.
+    const key = JSON.stringify([
+      info.version,
+      info.edition ?? 'community',
+      info.configuration.router_flavor,
+      [...new Set(availablePlugins(info))].sort(),
+      [...new Set(info.plugins?.enabled_in_cluster)].sort(),
+    ])
+    if (this.#schemaKey !== undefined && this.#schemaKey !== key) {
+      for (const entries of [this.#cache, this.#pending]) {
+        for (const path of entries.keys()) {
+          if (path.startsWith('/schemas/')) entries.delete(path)
+        }
+      }
+    }
+    this.#schemaKey = key
+  }
+
   async get(endpoint, ttl = 0) {
     const cached = this.#cache.get(endpoint)
     if (cached?.until > Date.now()) return cached.value
@@ -146,8 +171,10 @@ export class KongService {
     this.#pending.set(endpoint, read)
     try {
       const value = await read
-      // An intervening write can invalidate a read while it is still in flight.
-      if (ttl && this.#pending.get(endpoint) === read) {
+      // A write or metadata change can invalidate a read while it is in flight.
+      if (this.#pending.get(endpoint) !== read) return value
+      if (endpoint === '/') this.#updateSchemaKey(value)
+      if (ttl) {
         if (this.#cache.size >= 128) this.#cache.delete(this.#cache.keys().next().value)
         this.#cache.set(endpoint, { value, until: Date.now() + ttl })
       }
@@ -161,7 +188,6 @@ export class KongService {
     if (fresh) this.#cache.delete('/')
     const info = await this.get('/', 30000)
     const { database, role, router_flavor } = info.configuration
-    const available = info.plugins?.available_on_server
     return {
       version: info.version,
       edition: info.edition || 'community',
@@ -170,7 +196,7 @@ export class KongService {
       role,
       router_flavor,
       readOnly: this.node.readOnly || database === 'off' || role === 'data_plane',
-      plugins: Array.isArray(available) ? available : Object.keys(available ?? {}),
+      plugins: availablePlugins(info),
       enabled: info.plugins?.enabled_in_cluster ?? [],
     }
   }
