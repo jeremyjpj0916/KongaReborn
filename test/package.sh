@@ -8,7 +8,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 file=$(npm pack --ignore-scripts --silent --pack-destination "$work")
 cp "$work/$file" "$out/konga-reborn.tgz"
-npm publish "$out/konga-reborn.tgz" --dry-run --ignore-scripts --registry=https://npm.pkg.github.com --tag "$(node scripts/release.js)"
+# A fresh offline cache keeps this local check independent of published versions.
+npm publish "$out/konga-reborn.tgz" --dry-run --offline --cache "$work/cache" --ignore-scripts --registry=https://npm.pkg.github.com --tag "$(node scripts/release.js)"
 cd "$work"
 printf '{"private":true}\n' > package.json
 npm install --no-audit --no-fund --ignore-scripts "$out/konga-reborn.tgz"

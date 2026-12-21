@@ -12,8 +12,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    outputs:
-      channel: ${{ steps.release.outputs.channel }}
     strategy:
       matrix:
         node: [24, 26]
@@ -27,10 +25,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - name: Check release metadata
-        id: release
-        run: |
-          channel=$(node scripts/release.js)
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+        run: node scripts/release.js
       - name: Only release commits already on main
         if: github.ref_type == 'tag'
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
@@ -72,6 +67,9 @@ jobs:
     if: github.repository == 'jeremyjpj0916/KongaReborn' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: konga-reborn-publish-${{ matrix.artifact }}
+      queue: max
     permissions:
       contents: read
       packages: write
@@ -80,21 +78,24 @@ jobs:
       matrix:
         artifact: [npm, image]
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7
         with:
-          name: konga-reborn-${{ matrix.artifact }}
-      - name: Select release channel
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "CHANNEL=${{ needs.test.outputs.channel }}" >> "$GITHUB_ENV"
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v7
-        if: matrix.artifact == 'npm'
         with:
           node-version: 26
           registry-url: https://npm.pkg.github.com
           scope: '@jeremyjpj0916'
           package-manager-cache: false
+      - name: Check channel order against current tags on main
+        run: |
+          channel=$(node scripts/release.js --verify-order)
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          echo "CHANNEL=$channel" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v8
+        with:
+          name: konga-reborn-${{ matrix.artifact }}
       - name: Publish npm package to GitHub Packages
         if: matrix.artifact == 'npm'
         env:
