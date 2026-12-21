@@ -72,10 +72,15 @@ test('selection survives reload, new tabs and history without defaulting a stale
       await expect(page.getByText('inventory')).toHaveCount(0)
       await page.unroute('**/*')
       await expect(page.getByRole('definition').filter({ hasText: 'blue' })).toBeVisible()
+      await page.locator('aside').getByText('Services').click()
+      await expect(page.getByText('inventory')).toBeVisible()
+      expect(calls.filter((path) => path.endsWith('/services')).at(-1)).toBe('/blue/services')
+      await page.goBack()
+      await expect(page.getByRole('definition').filter({ hasText: 'blue' })).toBeVisible()
       await page.goBack()
       await expect(page.getByText('inventory')).toBeVisible()
       await expect(page.getByRole('combobox', { name: 'Gateway' })).toHaveValue(selected)
-      expect(calls.at(-1)).toBe('/green/services')
+      expect(calls.filter((path) => path.endsWith('/services')).at(-1)).toBe('/green/services')
       await page.goForward()
       await expect(page.getByRole('definition').filter({ hasText: 'blue' })).toBeVisible()
       await page.goto(base + '/?node=removed#services')
@@ -168,6 +173,7 @@ test('an old Overview response cannot replace newer plugin inventory', async ({ 
           await held.promise
         }
         await route.fulfill({
+          headers: { 'x-test-inventory': stale ? 'old' : 'new' },
           json: {
             version: '3.9.5',
             database: 'postgres',
@@ -177,6 +183,7 @@ test('an old Overview response cannot replace newer plugin inventory', async ({ 
         })
       })
       const go = (name) => page.locator('aside').getByText(name, { exact: true }).click()
+      let delayed
       try {
         await go('Plugins')
         await go('Overview')
@@ -184,10 +191,16 @@ test('an old Overview response cannot replace newer plugin inventory', async ({ 
         await go('Plugins')
         await go('Overview')
         await expect(page.locator('.chips')).toHaveText('new-plugin')
+        delayed = page.waitForResponse((response) => response.headers()['x-test-inventory'] === 'old')
       } finally {
         held.resolve()
       }
-      await page.waitForLoadState('networkidle')
+      const response = await delayed
+      expect(await response.finished()).toBeNull()
+      await page.evaluate(
+        () =>
+          new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      )
       await expect(page.locator('.chips')).toHaveText('new-plugin')
     },
   )
