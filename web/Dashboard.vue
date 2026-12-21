@@ -25,6 +25,16 @@ const activity = computed(() =>
   ['reading', 'writing', 'waiting'].map((k) => [k, server.value['connections_' + k] ?? 0]),
 )
 const total = computed(() => activity.value.reduce((n, [, v]) => n + v, 0))
+const ring = computed(() => {
+  if (!total.value) return 'var(--stroke)'
+  let end = 0
+  const segments = activity.value.map(([label, value]) => {
+    const start = end
+    end += (value / total.value) * 100
+    return 'var(--' + label + ') ' + start + '% ' + end + '%'
+  })
+  return 'conic-gradient(' + segments.join(',') + ')'
+})
 let busy = false
 async function poll() {
   if (document.hidden || busy) return
@@ -59,21 +69,25 @@ onUnmounted(() => {
       </article>
     </div>
     <div class="two">
-      <article class="card">
+      <article class="card activity">
         <h2><Activity />Connection activity</h2>
-        <div class="bars">
-          <div v-for="([label, count], i) in activity" :key="label">
-            <div class="line">
-              <span>{{ label }}</span><strong>{{ count }}</strong>
+        <div class="distribution">
+          <div class="ring" :style="{ background: ring }" aria-hidden="true">
+            <div>
+              <strong>{{ status ? total.toLocaleString() : '—' }}</strong><span>Active</span>
             </div>
-            <div class="track">
-              <i :class="'bar' + i" :style="{ width: (total ? (count * 100) / total : 0) + '%' }"></i>
+          </div>
+          <div class="legend">
+            <div v-for="[label, count] in activity" :key="label" class="line">
+              <span><i :class="label"></i>{{ label }}</span>
+              <strong>{{ status ? count.toLocaleString() : '—' }}</strong>
             </div>
           </div>
         </div>
         <div class="muted live">
-          <span class="dot" v-if="!error"></span
-          >{{ updated ? 'Updated ' + updated : 'Loading status…' }} · Every 10 seconds
+          <span class="dot" v-if="status && !error"></span>
+          {{ updated ? 'Updated ' + updated : error ? 'Status unavailable' : 'Loading status…' }} · Every
+          10 seconds
         </div>
       </article>
       <article class="card">
@@ -106,7 +120,7 @@ onUnmounted(() => {
         {{ info.enabled.length }} enabled in cluster · {{ info.plugins.length }} available on this
         gateway
       </p>
-      <div class="chips">
+      <div class="chips" v-if="info.enabled.length">
         <span v-for="plugin in info.enabled" :key="plugin" class="pill">{{ plugin }}</span>
       </div>
     </article>

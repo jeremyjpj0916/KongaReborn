@@ -1,10 +1,14 @@
+<img src="public/gorilla.png" alt="A gorilla breaking out of its grave" width="116" align="right">
+
 # Konga Reborn
 
 [![CI](https://github.com/jeremyjpj0916/KongaReborn/actions/workflows/ci.yml/badge.svg)](https://github.com/jeremyjpj0916/KongaReborn/actions/workflows/ci.yml)
 
-A self-hosted administration console for **Kong Gateway 3.x**. This beta modernizes [pantsel/konga](https://github.com/pantsel/konga) with Node.js, Fastify, Vue and Vite. Konga Reborn keeps Konga’s development history, MIT license, gateway workflows and drum artwork. This is an independent community project.
+A self-hosted administration console for **Kong Gateway 3.x**. This beta modernizes [pantsel/konga](https://github.com/pantsel/konga) with Node.js, Fastify, Vue and Vite. Konga Reborn keeps Konga’s development history, MIT license and gateway workflows. This is an independent community project.
 
 ![Konga Reborn overview connected to a local Kong 3.16 gateway](docs/overview.png)
+
+Use the sun or moon button in the header to switch between the dark and [light theme](docs/overview-light.png). The console remembers your choice in this browser. [Download the gorilla artwork](docs/brand/gorilla.png).
 
 ## Run locally
 

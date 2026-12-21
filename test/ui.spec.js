@@ -48,3 +48,45 @@ test('manage services and plugins on a disposable gateway', async ({ browser }) 
     await app.close()
   }
 })
+
+test('mascot, live chart and theme preference work across desktop and mobile', async ({ browser }) => {
+  const password = crypto.randomUUID()
+  const transport = async (url) =>
+    Response.json(
+      url.endsWith('/status')
+        ? {
+            server: {
+              connections_active: 10,
+              connections_reading: 2,
+              connections_writing: 3,
+              connections_waiting: 5,
+            },
+          }
+        : { version: '3.16.0.5', configuration: { database: 'off' } },
+    )
+  const app = buildServer({ KONGA_PASSWORD: password }, { transport })
+  const base = await app.listen({ host: '127.0.0.1', port: 0 })
+  const context = await browser.newContext({ httpCredentials: { username: 'admin', password } })
+  const page = await context.newPage()
+  try {
+    await page.goto(base)
+    await expect(page.locator('.brand img')).toHaveJSProperty('naturalWidth', 320)
+    await expect(page.locator('.ring strong')).toHaveText('10')
+    await expect(page.locator('.ring')).toHaveCSS('background-image', /conic-gradient/)
+    const dark = await page.locator('html').evaluate((el) => getComputedStyle(el).backgroundColor)
+    await page.getByRole('button', { name: 'Switch to light theme' }).click()
+    await page.reload()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await expect(page.locator('html')).not.toHaveCSS('background-color', dark)
+    await page.setViewportSize({ width: 360, height: 800 })
+    await expect(page.getByAltText('Konga Reborn')).toBeVisible()
+    await page.getByRole('button', { name: 'Switch to dark theme' }).click()
+    await expect(page.locator('html')).toHaveCSS('background-color', dark)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
+    await page.getByRole('button', { name: 'Open navigation' }).click()
+    await expect(page.locator('.brand img')).toBeVisible()
+  } finally {
+    await context.close()
+    await app.close()
+  }
+})

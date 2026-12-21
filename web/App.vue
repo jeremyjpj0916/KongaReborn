@@ -1,11 +1,47 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { ChevronDown, Menu, RefreshCw, ChevronRight, ArrowLeft, Server, LockKeyhole } from '@lucide/vue'
+import {
+  ChevronDown,
+  Menu,
+  RefreshCw,
+  ChevronRight,
+  ArrowLeft,
+  Server,
+  LockKeyhole,
+  Sun,
+  Moon,
+} from '@lucide/vue'
 import { gateway } from './api.js'
 import { pages, sections, labels } from './catalog.js'
 import Dashboard from './Dashboard.vue'
 import Entities from './Entities.vue'
 import Snapshots from './Snapshots.vue'
+
+const themeKey = 'konga-reborn.theme'
+const theme = ref('dark')
+try {
+  if (localStorage.getItem(themeKey) === 'light') theme.value = 'light'
+} catch {
+  // Browsers can deny access to site storage.
+}
+watch(
+  theme,
+  (value) => {
+    document.documentElement.dataset.theme = value
+  },
+  { immediate: true },
+)
+const themeLabel = computed(() =>
+  theme.value === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
+)
+function toggleTheme() {
+  theme.value = theme.value === 'dark' ? 'light' : 'dark'
+  try {
+    localStorage.setItem(themeKey, theme.value)
+  } catch {
+    /* The theme still applies for this page. */
+  }
+}
 
 const nodes = ref([]),
   user = ref({}),
@@ -61,13 +97,16 @@ watch(nodeId, () => {
   <div class="shell">
     <div v-if="open" class="shade" @click="open = false"></div>
     <aside :class="{ open }">
-      <div class="brand"><span class="drum"></span>Konga<span>Reborn</span></div>
+      <a href="#overview" class="brand" @click="open = false">
+        <img src="/gorilla.png" alt="" width="88" height="88" />
+        <span>Konga<strong>Reborn</strong></span>
+      </a>
       <nav v-for="[name, items] in sections" :key="name">
         <h3>{{ name }}</h3>
         <a
           v-for="[key, label, icon] in items"
           :key="key"
-          :class="{ selected: root === key }"
+          :aria-current="root === key ? 'page' : undefined"
           :href="'#' + key"
           @click="open = false"
           ><component :is="icon" />{{ label }}</a
@@ -83,11 +122,16 @@ watch(nodeId, () => {
     <main>
       <header>
         <button class="icon mobile" aria-label="Open navigation" @click="open = true"><Menu /></button>
+        <a href="#overview" class="compact-brand" @click="open = false"
+          ><img src="/gorilla.png" width="36" height="36" alt="Konga Reborn"
+        /></a>
         <div class="crumb">
-          <span>Konga Reborn</span><ChevronRight /><a :href="'#' + root">{{ page.title }}</a>
+          <span>{{ page.section }}</span><ChevronRight /><a :href="'#' + root">{{ page.title }}</a>
         </div>
         <div class="grow"></div>
-        <span v-if="locked" class="pill"><LockKeyhole />Read only</span>
+        <span v-if="locked" class="pill lock" aria-label="Read only" title="Read only"
+          ><LockKeyhole /><span>Read only</span></span
+        >
         <div class="node">
           <Server /><select v-model="nodeId" aria-label="Gateway" :disabled="busy">
             <option v-for="n in nodes" :key="n.id" :value="n.id">
@@ -95,6 +139,9 @@ watch(nodeId, () => {
             </option></select
           ><ChevronDown />
         </div>
+        <button class="theme-switch" :aria-label="themeLabel" :title="themeLabel" @click="toggleTheme">
+          <Sun v-if="theme === 'dark'" /><Moon v-else />
+        </button>
       </header>
       <section class="content">
         <div class="heading">

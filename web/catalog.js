@@ -39,7 +39,9 @@ export const sections = [
   ['Tools', [['snapshots', 'Snapshots', Camera]]],
 ]
 export const pages = Object.fromEntries(
-  sections.flatMap(([, items]) => items.map(([key, title, icon]) => [key, { title, icon }])),
+  sections.flatMap(([section, items]) =>
+    items.map(([key, title, icon]) => [key, { title, icon, section }]),
+  ),
 )
 export const labels = {
   targets: 'Targets',
