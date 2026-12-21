@@ -11,6 +11,10 @@ const auth = { authorization: 'Basic ' + Buffer.from('admin:' + password).toStri
 const headers = { ...auth, 'x-konga-request': '1' }
 const node = { url: 'https://gateway.example.org', headers: {} }
 const info = { version: '3.16.0.5', configuration: { database: 'postgres', role: 'traditional' } }
+async function nodePath(app) {
+  const nodes = (await app.inject({ url: '/api/nodes', headers })).json().nodes
+  return '/api/' + nodes[0].id + '/'
+}
 function server(t, transport, settings = env) {
   const app = buildServer(settings, { transport, serveUI: false })
   t.after(() => app.close())
@@ -25,7 +29,8 @@ test('authentication is mandatory and read-only users cannot write', async (t) =
   assert.equal((await app.inject('/api/nodes')).statusCode, 401)
   assert.equal((await app.inject({ url: '/api/nodes', headers })).json().nodes[0].readOnly, true)
   assert.equal(
-    (await app.inject({ url: '/api/0/services', method: 'POST', headers, payload: {} })).statusCode,
+    (await app.inject({ url: (await nodePath(app)) + 'services', method: 'POST', headers, payload: {} }))
+      .statusCode,
     403,
   )
 })
@@ -46,8 +51,17 @@ test('node workspace and credentials stay scoped to the selected connection', as
     { ...env, KONGA_NODES: JSON.stringify(nodes) },
   )
   const result = await app.inject({ url: '/api/nodes', headers })
-  assert.deepEqual(Object.keys(result.json().nodes[0]).sort(), ['id', 'name', 'readOnly', 'workspace'])
-  assert.equal((await app.inject({ url: '/api/1/services', headers })).statusCode, 200)
+  assert.deepEqual(Object.keys(result.json().nodes[0]).sort(), [
+    'auth',
+    'id',
+    'name',
+    'readOnly',
+    'workspace',
+  ])
+  assert.equal(
+    (await app.inject({ url: '/api/' + result.json().nodes[1].id + '/services', headers })).statusCode,
+    200,
+  )
 })
 test('invalid routes, page sizes and missing write header fail before transport', async (t) => {
   const app = server(t, () => assert.fail('No gateway call expected'))
@@ -58,11 +72,17 @@ test('invalid routes, page sizes and missing write header fail before transport'
     'services/missing/routes',
     'consumers/invalid/key-auth',
   ]) {
-    assert.equal((await app.inject({ url: '/api/0/' + path, headers })).statusCode, 400)
+    assert.equal((await app.inject({ url: (await nodePath(app)) + path, headers })).statusCode, 400)
   }
   assert.equal(
-    (await app.inject({ url: '/api/0/services', method: 'POST', headers: auth, payload: {} }))
-      .statusCode,
+    (
+      await app.inject({
+        url: (await nodePath(app)) + 'services',
+        method: 'POST',
+        headers: auth,
+        payload: {},
+      })
+    ).statusCode,
     403,
   )
 })
@@ -77,7 +97,7 @@ test('twenty concurrent identical reads share one call, then data is fresh', asy
 test('metadata is reused, errors are retried and plugin changes refresh inventory', async () => {
   let reads = 0
   const client = new KongService(node, async (url, { method }) => {
-    if (method === 'POST') return Response.json({}, { status: 201 })
+    if (method === 'POST') return Response.json({ id: crypto.randomUUID() }, { status: 201 })
     if (++reads === 1) return Response.json({ message: 'unavailable' }, { status: 503 })
     return Response.json(info)
   })
@@ -115,12 +135,22 @@ test('preserve Kong field errors and successful empty deletes', async (t) => {
     if (method === 'DELETE') return new Response(null, { status: 204 })
     return Response.json({ message: 'validation failed', fields: { host: 'required' } }, { status: 400 })
   })
-  const response = await app.inject({ url: '/api/0/services', method: 'POST', payload: {}, headers })
+  const response = await app.inject({
+    url: (await nodePath(app)) + 'services',
+    method: 'POST',
+    payload: {},
+    headers,
+  })
   assert.equal(response.statusCode, 400)
   assert.equal(response.json().fields.host, 'required')
   assert.equal(
-    (await app.inject({ url: '/api/0/services/' + crypto.randomUUID(), method: 'DELETE', headers }))
-      .statusCode,
+    (
+      await app.inject({
+        url: (await nodePath(app)) + 'services/' + crypto.randomUUID(),
+        method: 'DELETE',
+        headers,
+      })
+    ).statusCode,
     204,
   )
 })
@@ -161,10 +191,37 @@ test('snapshot awaits nested target pages and restore stops on failure', async (
   assert.ok(!actions[1][1].upstream)
   let calls = 0
   await assert.rejects(
-    restore(async () => {
+    restore(async (_path, _method, body) => {
       if (++calls === 2) throw new Error('duplicate')
+      return { id: body.id }
     }, actions),
     /after 1 successful writes/,
   )
   assert.equal(calls, 2)
+})
+
+test('stale tabs never resolve reordered or retargeted destinations by position', async (t) => {
+  const a = { name: 'A', workspace: 'dev', kong_admin_url: 'https://a.example.org' }
+  const b = { name: 'B', workspace: 'prod', kong_admin_url: 'https://b.example.org' }
+  const writes = []
+  function start(nodes) {
+    return server(
+      t,
+      async (url, options) => {
+        if (options.method === 'GET') return Response.json(info)
+        writes.push(url)
+        return Response.json({ id: crypto.randomUUID() }, { status: 201 })
+      },
+      { ...env, KONGA_NODES: JSON.stringify(nodes) },
+    )
+  }
+  const url = (await nodePath(start([a, b]))) + 'services'
+  const write = (app, path = url) =>
+    app.inject({ url: path, headers, method: 'POST', payload: { host: 'example.org' } })
+  assert.equal((await write(start([b, a]))).statusCode, 201)
+  assert.equal((await write(start([b]))).statusCode, 409)
+  assert.equal((await write(start([{ ...a, workspace: 'prod' }]))).statusCode, 409)
+  assert.equal((await write(start([{ ...a, kong_admin_url: b.kong_admin_url }]))).statusCode, 409)
+  assert.equal((await write(start([b, a]), '/api/0/services')).statusCode, 409)
+  assert.deepEqual(writes, ['https://a.example.org/dev/services'])
 })

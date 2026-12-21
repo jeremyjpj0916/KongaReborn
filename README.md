@@ -47,6 +47,10 @@ The [live test suite](test/live.js) runs against disposable Docker containers. T
 
 DB-less gateways and data planes are read-only in this console. Enterprise write operations require a writable Admin API and appropriate permissions. Licensed Enterprise writes, hybrid deployments and named workspaces have not been tested end to end. Konnect and Kong 1.x/2.x are outside this release’s scope. Check [Kong's release policy](https://developer.konghq.com/gateway/version-support-policy/) and [changelog](https://developer.konghq.com/gateway/changelog/) when selecting a gateway.
 
+## Connecting to protected gateways
+
+See [Admin API authentication](docs/admin-auth.md) for direct access, API key, Basic, signed HS256 and RS256 JWTs, an Admin Token or a static Authorization header. Console login and outbound gateway credentials are configured separately.
+
 ## Configuration
 
 The server uses HTTP Basic authentication. For network access, terminate HTTPS at a trusted reverse proxy, restrict access to trusted administrators and protect the environment file. Everyone who can sign in can **read sensitive entities and export snapshots**. Read-only access blocks writes. It does not mask data.
@@ -61,19 +65,21 @@ The server uses HTTP Basic authentication. For network access, terminate HTTPS a
 | `KONGA_NODES` | JSON array replacing the single-gateway settings |
 | `HOST`, `PORT` | Defaults to `127.0.0.1` and `1337` outside Docker |
 
+When several gateways are configured, choose one before browsing. Links retain the selected gateway via a stable identifier based on its name, URL and workspace. Reordering connections preserves the selection. Renaming, removing or retargeting one invalidates its old links and requests. Give each connection a distinct name and workspace combination. Bookmark new links after upgrading from the original numeric IDs.
+
 For example, set the following in the Node application's `.env` file. The Compose example passes the single-node variables only. To use JSON settings with Docker, pass them to the container explicitly.
 
 ```dotenv
 KONGA_NODES='[{"name":"Development","kong_admin_url":"http://127.0.0.1:8001"},{"name":"Staging","kong_admin_url":"https://admin.example.org","workspace":"team-a","readOnly":true}]'
 ```
 
-Node entries also accept `token`, `kong_api_key` and `authorization` for the Kong admin token, API key and Authorization headers. All console accounts share the configured connection for a given node. Changes to environment settings require a restart.
+Node entries also accept `token`, `kong_api_key` and `authorization` for the Kong admin token, API key and Authorization headers. All console accounts share the configured connection for a given node. Restart the Node process after changing its environment. With Compose, run `docker compose up -d --force-recreate` to apply the new environment.
 
 ## API performance
 
 - List views request 25 records and follow opaque offsets only when needed. Selecting a row reuses the returned data. Related records load on demand.
 - Identical concurrent GETs share a single request per connection. Entity pages are never retained after completion. The server caches node metadata for 30 seconds and schemas for five minutes. Plugin writes invalidate node metadata.
-- The overview polls status every ten seconds while visible. Moving to another view stops polling. Snapshot exports read in pages of 100 with up to four concurrent workers and wait for all nested targets.
+- The overview polls status every ten seconds and refreshes metadata every 30 seconds while visible. Moving to another view stops polling. Snapshot exports start with pages of 100 and reduce the page size for large responses with up to four concurrent workers and wait for all nested targets.
 - The server uses Node's pooled fetch transport with a 12-second timeout. It rejects redirects and forwards only supported paths and configured gateway credentials.
 
 ## Development and verification

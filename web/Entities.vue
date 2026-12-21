@@ -10,7 +10,7 @@ const type = parts.at(-1)
 const name = singular[type] || 'credential'
 const tag = ref(''),
   filter = ref(''),
-  rows = ref([]),
+  rows = ref(null),
   cursors = ref(['']),
   next = ref(null),
   busy = ref(false),
@@ -19,9 +19,9 @@ const tag = ref(''),
 const editor = ref(null),
   copied = ref('')
 const children = computed(() => {
+  if (type === 'routes') return ['plugins']
   if (parts.length > 1) return []
   if (type === 'services') return ['routes', 'plugins']
-  if (type === 'routes') return ['plugins']
   if (type === 'upstreams') return ['targets', 'health']
   if (type === 'consumers')
     return [
@@ -32,31 +32,71 @@ const children = computed(() => {
     ]
   return []
 })
-const visible = computed(() =>
-  rows.value.filter((row) =>
-    [display(row), row.id, row.host, ...(row.tags ?? []), ...(row.paths ?? [])].some((v) =>
-      v?.toLowerCase().includes(filter.value.trim().toLowerCase()),
+const visible = computed(() => {
+  const query = filter.value.trim().toLowerCase()
+  const page = rows.value ?? []
+  if (!query) return page
+  return page.filter((row) =>
+    [
+      display(row),
+      row.id,
+      details(row),
+      row.enabled === false ? 'Disabled' : '',
+      row.host,
+      ...(row.tags ?? []),
+      ...(row.paths ?? []),
+    ].some((v) =>
+      String(v ?? '')
+        .toLowerCase()
+        .includes(query),
     ),
-  ),
-)
+  )
+})
 const viewOnly = computed(() => props.locked || type === 'health')
 const applied = ref('')
-async function load(stack = cursors.value, tags = applied.value) {
-  busy.value = true
+const cycle = computed(() => next.value && cursors.value.includes(next.value))
+let copyAttempt = 0
+function clearFeedback() {
+  copyAttempt++
+  copied.value = ''
   error.value = ''
+  notice.value = ''
+}
+async function run(operation) {
+  if (busy.value || editor.value) return
+  busy.value = true
+  clearFeedback()
   try {
-    const params = new URLSearchParams({ size: '25' })
-    if (stack.at(-1)) params.set('offset', stack.at(-1))
-    if (tags) params.set('tags', tags)
-    const page = await props.api(props.path + '?' + params)
-    rows.value = page.data
-    next.value = page.offset
-    cursors.value = stack
-    applied.value = tags
+    await operation()
   } catch (e) {
     error.value = e.message
   } finally {
     busy.value = false
+  }
+}
+async function readPage(stack, tags) {
+  const params = new URLSearchParams({ size: '25' })
+  if (stack.at(-1)) params.set('offset', stack.at(-1))
+  if (tags) params.set('tags', tags)
+  const page = await props.api(props.path + '?' + params)
+  rows.value = page.data
+  next.value = page.offset
+  cursors.value = stack
+  applied.value = tags
+}
+function load(stack = cursors.value, tags = applied.value) {
+  return run(() => readPage(stack, tags))
+}
+async function reloadAfterWrite(stack, message) {
+  // Invalidate the old page immediately. A retry must only repeat the read.
+  rows.value = null
+  next.value = null
+  cursors.value = stack
+  try {
+    await readPage(stack, applied.value)
+    notice.value = message
+  } catch (e) {
+    error.value = message + '. Could not reload entries. ' + e.message
   }
 }
 onMounted(() => load())
@@ -87,40 +127,53 @@ function details(row) {
   )
 }
 async function copy(id) {
+  clearFeedback()
+  const attempt = copyAttempt
   try {
     await navigator.clipboard.writeText(id)
+    if (attempt !== copyAttempt) return
     copied.value = id
-    setTimeout(() => (copied.value = ''), 1800)
+    setTimeout(() => {
+      if (attempt === copyAttempt) copied.value = ''
+    }, 1800)
   } catch {
+    if (attempt !== copyAttempt) return
     error.value = 'Copy unavailable. Select the ID to copy it manually.'
   }
 }
-async function mutate(row, action) {
+function openEditor(options) {
+  if (busy.value || !rows.value) return
+  clearFeedback()
+  editor.value = options
+}
+function mutate(row, action) {
+  if (busy.value || editor.value) return
   if (!window.confirm(action + ' ' + display(row) + ' on ' + props.node.name + '?')) return
-  busy.value = true
-  try {
-    if (action === 'Delete') await props.api(props.path + '/' + row.id, 'DELETE')
+  return run(async () => {
+    const deleting = action === 'Delete'
+    if (deleting) await props.api(props.path + '/' + row.id, 'DELETE')
     else
       await props.api(
         props.path.replace(/health$/, 'targets') + '/' + row.id + '/' + action.split(' ')[1],
         'PUT',
       )
-    notice.value = action === 'Delete' ? 'Deleted successfully' : 'Target health updated'
-    await load(
-      rows.value.length === 1 && cursors.value.length > 1 ? cursors.value.slice(0, -1) : cursors.value,
+    const stepBack = deleting && rows.value.length === 1 && cursors.value.length > 1
+    await reloadAfterWrite(
+      stepBack ? cursors.value.slice(0, -1) : cursors.value,
+      deleting ? 'Deleted successfully' : 'Target health updated',
     )
-  } catch (e) {
-    error.value = e.message
-  } finally {
-    busy.value = false
-  }
+  })
 }
-async function saved(result) {
+function saved(result) {
   const created = !editor.value.row
   editor.value = null
-  notice.value = created ? 'Created successfully' : 'Changes saved'
-  if (created && Object.hasOwn(credentials, type)) editor.value = { row: result, inspect: true }
-  await load(created ? [''] : cursors.value)
+  return run(() => {
+    if (created && Object.hasOwn(credentials, type)) editor.value = { row: result, inspect: true }
+    return reloadAfterWrite(
+      created ? [''] : cursors.value,
+      created ? 'Created successfully' : 'Changes saved',
+    )
+  })
 }
 </script>
 <template>
@@ -140,12 +193,15 @@ async function saved(result) {
         </button>
       </form>
       <div class="grow"></div>
-      <button v-if="!viewOnly" class="primary" @click="editor = {}" :disabled="busy">
+      <button v-if="!viewOnly" class="primary" @click="openEditor({})" :disabled="busy || !rows">
         <Plus />Add {{ name }}
       </button>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="notice" class="success" role="status">{{ notice }}</p>
+    <p v-else-if="cycle" class="error" role="alert">
+      Kong returned a repeated pagination cursor. Go back or refresh the list.
+    </p>
+    <p v-else-if="notice" class="success" role="status">{{ notice }}</p>
     <div class="card table">
       <div class="scroll">
         <table>
@@ -161,12 +217,15 @@ async function saved(result) {
           <tbody>
             <tr v-for="row in visible" :key="row.id">
               <td>
-                <button class="link" @click="editor = { row, inspect: true }">{{ display(row) }}</button>
+                <button class="link" :disabled="busy" @click="openEditor({ row, inspect: true })">
+                  {{ display(row) }}
+                </button>
                 <div class="id">
                   <code>{{ row.id }}</code><button
                     class="icon"
                     title="Copy ID"
                     aria-label="Copy ID"
+                    :disabled="busy"
                     @click="copy(row.id)"
                   >
                     <Check v-if="copied === row.id" /><Copy v-else />
@@ -196,7 +255,8 @@ async function saved(result) {
                     class="icon"
                     title="Inspect"
                     aria-label="Inspect"
-                    @click="editor = { row, inspect: true }"
+                    :disabled="busy"
+                    @click="openEditor({ row, inspect: true })"
                   >
                     <Eye />
                   </button>
@@ -205,7 +265,7 @@ async function saved(result) {
                       class="icon"
                       title="Edit"
                       aria-label="Edit"
-                      @click="editor = { row }"
+                      @click="openEditor({ row })"
                       :disabled="busy"
                     >
                       <Pencil />
@@ -245,12 +305,13 @@ async function saved(result) {
         {{
           busy
             ? 'Loading…'
-            : error
+            : !rows
               ? 'Unable to load entries'
               : filter || applied
                 ? 'No matching entries'
                 : 'No entries yet'
         }}
+        <button v-if="!busy && !rows" @click="load()">Retry</button>
       </div>
       <div class="pagination">
         <span>{{ visible.length }} shown · Page {{ cursors.length }}</span>
@@ -258,21 +319,23 @@ async function saved(result) {
         <button :disabled="busy || cursors.length === 1" @click="load(cursors.slice(0, -1))">
           <ChevronLeft />Previous
         </button>
-        <button :disabled="busy || !next" @click="load([...cursors, next])">Next<ChevronRight /></button>
+        <button :disabled="busy || !next || cycle" @click="load([...cursors, next])">
+          Next<ChevronRight />
+        </button>
       </div>
     </div>
     <Editor
       v-if="editor"
       :key="String(editor.inspect)"
       v-bind="editor"
-      :locked="viewOnly"
+      :locked="viewOnly || busy || !rows"
       :path="path"
       :api="api"
       :info="info"
       :name="name"
       @close="editor = null"
       @saved="saved"
-      @edit="editor = { row: editor.row }"
+      @edit="openEditor({ row: editor.row })"
     />
   </div>
 </template>

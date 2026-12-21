@@ -2,6 +2,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*', '[0-9]*']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -21,12 +22,28 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      - name: Check release metadata
+        run: |
+          node --input-type=commonjs <<'NODE'
+          const assert = require('node:assert/strict')
+          const pkg = require('./package.json')
+          const lock = require('./package-lock.json')
+          assert.ok(typeof pkg.version === 'string' && pkg.version.length > 0)
+          for (const entry of [lock, lock.packages['']]) {
+            assert.equal(entry.name, pkg.name)
+            assert.equal(entry.version, pkg.version)
+          }
+          if (process.env.GITHUB_REF_TYPE === 'tag') {
+            assert.equal(process.env.GITHUB_REF_NAME.replace(/^v/, ''), pkg.version)
+          }
+          NODE
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm test
       - run: npm run build
-      - if: matrix.node == 26
-        run: docker build -t konga-reborn:test .
+      - name: Build and smoke test the runtime image with Compose
+        if: matrix.node == 26
+        run: bash test/compose.sh
       - if: matrix.node == 24
         run: |
           npx playwright install --with-deps chromium --only-shell

@@ -1,64 +1,86 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { snapshot, plan, restore } from '../api/services/SnapshotsService.js'
 import { Download, Upload } from '@lucide/vue'
 const props = defineProps(['node', 'info', 'api', 'locked', 'path'])
+const emit = defineEmits(['operation'])
+const destination = computed(() => {
+  const { name, workspace, id } = props.node
+  return name + ' / ' + (workspace || 'Default workspace') + ' (connection ' + id + ')'
+})
 const busy = ref(false),
   message = ref(''),
   error = ref(''),
-  actions = ref([]),
-  source = ref('')
-async function run(fn) {
+  actions = shallowRef([]),
+  fileInput = ref(null)
+async function run(status, fn) {
+  if (busy.value) return
   busy.value = true
+  emit('operation', true)
   error.value = ''
-  message.value = ''
+  message.value = status
   try {
     await fn()
   } catch (e) {
     error.value = e.message
+    message.value = ''
   } finally {
     busy.value = false
+    emit('operation', false)
   }
 }
 function download() {
-  run(async () => {
+  run('Exporting from ' + destination.value + '…', async () => {
     const file = await snapshot(props.api, props.node, props.info.version)
+    const count = plan(file).length
     const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' })
     const link = document.createElement('a')
     link.download = 'konga-' + Date.now() + '.json'
     link.href = URL.createObjectURL(blob)
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 30000)
-    message.value = 'Exported ' + plan(file).length + ' entries'
+    message.value = 'Exported ' + count + ' entries'
   })
 }
 function select(event) {
+  if (busy.value) return
   actions.value = []
   const file = event.target.files[0]
   if (file)
-    run(async () => {
-      const data = JSON.parse(await file.text())
-      source.value = data.kong_node_name
+    run('Checking snapshot…', async () => {
+      const text = await file.text()
+      let data
+      try {
+        data = JSON.parse(text)
+      } catch {
+        throw new Error('Choose a valid JSON snapshot.')
+      }
       actions.value = plan(data)
-      message.value = actions.value.length + ' entries from ' + source.value
+      const source = typeof data.kong_node_name === 'string' ? data.kong_node_name : file.name
+      message.value = actions.value.length + ' entries from ' + source
     })
 }
 function importFile() {
-  if (
-    !window.confirm(
-      'Create ' +
-        actions.value.length +
-        ' entries on ' +
-        props.node.name +
-        '? There is no automatic rollback.',
-    )
-  )
+  const entries = actions.value
+  const total = entries.length
+  if (busy.value || props.locked || !total) return
+  const target = destination.value
+  const api = props.api
+  if (!window.confirm('Create ' + total + ' entries on ' + target + '? There is no automatic rollback.'))
     return
-  run(async () => {
-    await restore(props.api, actions.value, (n) => {
-      message.value = 'Created ' + n + ' of ' + actions.value.length
-    })
+  const progress = (n) => 'Created ' + n + ' of ' + total + ' on ' + target + '.'
+  run(progress(0), async () => {
+    // Require a fresh selection before retrying a potentially partial import.
     actions.value = []
+    fileInput.value.value = ''
+    try {
+      await restore(api, entries, (n) => {
+        message.value = progress(n)
+      })
+      message.value = 'Import complete. ' + progress(total)
+    } catch (e) {
+      throw new Error(message.value + ' ' + e.message + ' No writes were rolled back.')
+    }
   })
 }
 </script>
@@ -80,15 +102,27 @@ function importFile() {
         stops at the first conflict or error. Completed writes remain in place. Stay on this page until
         the import finishes.
       </p>
-      <input type="file" accept=".json" :disabled="busy" @change="select" /><button
-        :disabled="busy || !actions.length"
-        @click="importFile"
-      >
+      <p>
+        Destination <strong>{{ destination }}</strong>
+      </p>
+      <input
+        ref="fileInput"
+        aria-label="Snapshot file"
+        type="file"
+        accept=".json"
+        :disabled="busy"
+        @change="select"
+      />
+      <button :disabled="busy || !actions.length" @click="importFile">
         Import into {{ node.name }}
       </button>
     </article>
-    <p v-if="busy">Working…</p>
-    <p v-if="error" class="error">{{ error }}</p>
-    <p v-else-if="message" class="success">{{ message }}</p>
+    <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <p v-else-if="message" role="status" :class="{ success: !busy }">{{ message }}</p>
   </div>
 </template>
+<style scoped>
+.snapshots {
+  overflow-wrap: anywhere;
+}
+</style>

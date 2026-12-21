@@ -1,5 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 
+import { adminAuth } from './admin-auth.js'
+
 function parseList(raw, key, fallback) {
   if (raw === undefined) return fallback
   try {
@@ -32,23 +34,25 @@ export function config(env) {
       throw new Error('Set KONGA_PASSWORD (12+ characters) or valid, unique KONGA_USERS')
     credentials.set(username, { password: digest(password), readOnly })
   }
+  const labels = new Set()
   const nodes = parseList(env.KONGA_NODES, 'KONGA_NODES', [
     {
       name: 'Local gateway',
       kong_admin_url: env.KONG_ADMIN_URL ?? 'http://127.0.0.1:8001',
       token: env.KONG_ADMIN_TOKEN,
+      type: env.KONG_ADMIN_AUTH_TYPE,
+      kong_api_key: env.KONG_ADMIN_API_KEY,
+      username: env.KONG_ADMIN_USERNAME,
+      password: env.KONG_ADMIN_PASSWORD,
+      jwt_key: env.KONG_ADMIN_JWT_KEY,
+      jwt_algorithm: env.KONG_ADMIN_JWT_ALGORITHM,
+      jwt_secret: env.KONG_ADMIN_JWT_SECRET,
+      jwt_secret_file: env.KONG_ADMIN_JWT_SECRET_FILE,
+      authorization: env.KONG_ADMIN_AUTHORIZATION,
       workspace: env.KONG_WORKSPACE,
     },
   ]).map((node) => {
-    const {
-      name,
-      kong_admin_url,
-      workspace = '',
-      token,
-      kong_api_key,
-      authorization,
-      readOnly = false,
-    } = node
+    const { name, kong_admin_url, workspace = '', readOnly = false } = node
     if (
       typeof name !== 'string' ||
       !name.trim() ||
@@ -67,11 +71,14 @@ export function config(env) {
       base.hash
     )
       throw new Error('Use an HTTP(S) Kong Admin URL without credentials, query or fragment')
-    const headers = { Accept: 'application/json' }
-    if (token) headers['Kong-Admin-Token'] = token
-    if (kong_api_key) headers.apikey = kong_api_key
-    if (authorization) headers.Authorization = authorization
-    return { name, url: base.href.replace(/\/+$/, ''), workspace, headers, readOnly }
+    const label = JSON.stringify([name.trim(), workspace])
+    if (labels.has(label)) throw new Error('Give every Kong connection a distinct name and workspace')
+    labels.add(label)
+    const url = base.href.replace(/\/+$/, '')
+    // Indexes change on reorder. Bind the public ID to the exact non-secret destination
+    // so an old tab cannot silently follow a retargeted connection after restart.
+    const id = digest(JSON.stringify([name, url, workspace])).toString('hex')
+    return { id, name, url, workspace, readOnly, ...adminAuth(node) }
   })
   return {
     nodes,

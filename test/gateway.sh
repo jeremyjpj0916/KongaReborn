@@ -2,20 +2,30 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Dedicated, disposable databases and gateways. Never run mutation tests against a supplied URL.
-name="kr-test-$$"
+name="kr-test-$$-$RANDOM"
 network="$name-network"
 cleanup() {
-  docker rm -f "$name" "$name-db" "$name-init" >/dev/null 2>&1 || true
+  docker rm -fv "$name" "$name-db" "$name-init" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 common=(-e KONG_ADMIN_LISTEN=0.0.0.0:8001 -e KONG_NGINX_WORKER_PROCESSES=1 -e KONG_ANONYMOUS_REPORTS=off)
 run_gateway() {
-  local image="$1" mode="$2" url
+  local image="$1" mode="$2" url volumes
   echo "Testing $image ($mode)"
   if [ "$mode" = postgres ]; then
     docker network create "$network" >/dev/null
-    docker run -d --name "$name-db" --network "$network" -e POSTGRES_USER=kong -e POSTGRES_PASSWORD=disposable postgres:16-alpine >/dev/null
+    # Mount over the image's VOLUME so even an interrupted run has no persistent data.
+    docker run -d --name "$name-db" --network "$network" \
+      --mount type=tmpfs,destination=/var/lib/postgresql/data \
+      -e POSTGRES_USER=kong -e POSTGRES_PASSWORD=disposable postgres:16-alpine >/dev/null
+    volumes=$(docker inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}}{{end}}{{end}}' "$name-db")
+    if [ -n "$volumes" ]; then
+      echo "Unexpected persistent volume on disposable PostgreSQL container" >&2
+      exit 1
+    fi
     for _ in {1..60}; do
       if docker exec "$name-db" pg_isready -h 127.0.0.1 -U kong >/dev/null; then break; fi
       sleep 1
@@ -33,12 +43,16 @@ run_gateway() {
     if curl -sf "$url/status" >/dev/null; then
       node test/live.js "$url" "$mode"
       if [ "$mode" = postgres ]; then DISPOSABLE_GATEWAY="$url" npm run test:ui; fi
-      docker rm -f "$name" >/dev/null
+      docker rm -fv "$name" >/dev/null
+      if [ "$mode" = postgres ]; then
+        docker rm -fv "$name-db" >/dev/null
+        docker network rm "$network" >/dev/null
+      fi
       return
     fi
     sleep 1
   done
-  docker logs "$name" >&2
+  echo "Timed out waiting for $image ($mode)" >&2
   exit 1
 }
 if [ "$#" -gt 0 ]; then run_gateway "$1" "${2:-off}"; exit; fi
