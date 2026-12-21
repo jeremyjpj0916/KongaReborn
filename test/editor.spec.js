@@ -472,3 +472,40 @@ test('record properties named key have separate focus targets from map keys', as
   await expect(page.locator('[id="map-key:labels.0"]')).toHaveValue('first')
   expect(gateway.writes).toHaveLength(0)
 })
+
+test('default options send the default and a stored null stays distinguishable', async ({ gateway }) => {
+  const config = { policy: 'redis', sync: null, status: 503 }
+  gateway.get['/plugins'] = { data: [{ ...plugin, enabled: false, config }] }
+  gateway.get['/schemas/plugins'] = {
+    fields: [
+      { name: { type: 'string' } },
+      { enabled: { type: 'boolean', required: true, default: true } },
+      { config: { type: 'record' } },
+    ],
+  }
+  gateway.get['/schemas/plugins/rate-limiting'] = {
+    fields: [
+      {
+        config: {
+          type: 'record',
+          fields: [
+            { policy: { type: 'string', one_of: ['local', 'redis'], default: 'local' } },
+            { sync: { type: 'boolean', default: true } },
+            { status: { type: 'integer', required: true, default: 429 } },
+          ],
+        },
+      },
+    ],
+  }
+  const page = await gateway.open('Plugins')
+  await button(page, 'Edit').click()
+  const input = (path) => page.locator('[id="' + path + '"]')
+  await expect(input('config.sync').locator('option:checked')).toHaveText('Unset')
+  await input('enabled').selectOption({ label: 'true (default)' })
+  await input('config.policy').selectOption({ label: 'local (default)' })
+  await input('config.status').fill('')
+  await save(page)
+  expect(gateway.writes.map(({ payload }) => payload)).toEqual([
+    { enabled: true, config: { policy: 'local', status: 429 } },
+  ])
+})

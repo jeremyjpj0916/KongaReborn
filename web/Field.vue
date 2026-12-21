@@ -2,7 +2,7 @@
 import { computed, ref, nextTick } from 'vue'
 import { ChevronUp, ChevronDown, Trash2, Plus, CircleHelp } from '@lucide/vue'
 import { collections } from '../api/entities.js'
-import { item } from './schema.js'
+import { choices as choicesFor, item } from './schema.js'
 
 const props = defineProps(['field', 'label', 'node', 'api', 'issue'])
 const spec = computed(() => props.node.spec)
@@ -64,12 +64,10 @@ const preview = computed(() => {
       .join(', ')
   return ''
 })
-const choices = computed(() =>
-  Array.isArray(spec.value.one_of)
-    ? spec.value.one_of
-    : spec.value.type === 'boolean'
-      ? [true, false]
-      : null,
+const choices = computed(() => choicesFor(spec.value))
+// A stored null is not the default, even when the schema has one.
+const emptyChoice = computed(() =>
+  props.node.original === null ? 'Unset' : (spec.value.default ?? 'Unset') + ' (default)',
 )
 const multiline = computed(
   () =>
@@ -204,7 +202,7 @@ function remove(index) {
         :value="node.text"
         @change="node.text = $event.target.value"
       >
-        <option value="">{{ spec.default ?? 'Unset' }} (default)</option>
+        <option value="">{{ emptyChoice }}</option>
         <option v-for="option in choices" :key="String(option)" :value="String(option)">
           {{ option }}
         </option>

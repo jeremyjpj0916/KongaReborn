@@ -59,3 +59,28 @@ test('map values are replaced as a unit and nested map errors address the correc
   const [issue] = validate(spec, patch, original)
   assert.equal(controlPath(tree, issue), 'rules.0.1')
 })
+
+test('emptied controls send the default they show and clear other optional values', () => {
+  const spec = {
+    type: 'record',
+    fields: [
+      { enabled: { type: 'boolean', required: true, default: true } },
+      { port: { type: 'integer', required: true, default: 80 } },
+      { policy: { type: 'string', one_of: ['local', 'redis'], default: 'local' } },
+      { retries: { type: 'integer', default: 5 } },
+      { mode: { type: 'string', one_of: ['a', 'b'] } },
+    ],
+  }
+  const row = { enabled: false, port: 443, policy: 'redis', retries: 2, mode: 'a' }
+  const empty = (original) => {
+    const tree = draft(spec, original)
+    for (const child of Object.values(tree.children)) child.text = ''
+    return delta(original, read(tree), false, spec)
+  }
+  const patch = empty(row)
+  assert.deepEqual(patch, { enabled: true, port: 80, policy: 'local', retries: null, mode: null })
+  assert.deepEqual(validate(spec, patch, row), [])
+  // Untouched empty controls stay out of the write, including a stored null.
+  assert.deepEqual(empty({}), {})
+  assert.deepEqual(empty({ ...row, policy: null }).policy, undefined)
+})
