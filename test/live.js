@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { collections, identity, schemas } from '../api/entities.js'
 import { buildServer } from '../api/server.js'
 import { snapshot, restore, plan } from '../api/services/SnapshotsService.js'
+import { unsupportedFields } from '../web/schema.js'
 import { certificates } from './live-certificates.js'
 
 const [url, mode] = process.argv.slice(2)
@@ -42,9 +43,17 @@ try {
   assert.ok(info.plugins.includes('key-auth'))
   assert.ok((await call('status')).server.total_requests >= 0)
   await checkCollections(call)
-  for (const name of [...Object.keys(schemas), 'plugins/key-auth', 'plugins/acl']) {
+  const plugins = ['key-auth', 'acl', 'request-transformer', 'rate-limiting']
+  for (const name of [...Object.keys(schemas), ...plugins.map((plugin) => 'plugins/' + plugin)]) {
     if (info.edition === 'community' && name === 'mtls-auth') continue
-    assert.ok((await call('schemas/' + name)).fields.length > 0)
+    const schema = await call('schemas/' + name)
+    assert.ok(schema.fields.length > 0)
+    const unsupported = unsupportedFields(schema)
+    assert.deepEqual(
+      unsupported,
+      [],
+      `Kong ${info.version} ${name} unsupported fields: ${unsupported.join(', ')}`,
+    )
   }
   if (mode === 'postgres') {
     await checkWrites(call, node, info.version)

@@ -62,24 +62,31 @@ function isRecord(value) {
 }
 
 // Omission leaves a setting alone. Arrays, explicit null and empty objects are values.
-function configDelta(before, after) {
+function configDelta(before, after, spec) {
+  // Maps, unlike records, have user-defined keys. Include removals and renames
+  // by submitting the complete map.
+  if (spec?.type === 'map') return JSON.stringify(before) === JSON.stringify(after) ? undefined : after
   if (!isRecord(before) || !isRecord(after) || !Object.keys(after).length)
     return JSON.stringify(before) === JSON.stringify(after) ? undefined : after
   const changes = Object.fromEntries(
     Object.entries(after)
-      .map(([key, value]) => [key, configDelta(before[key], value)])
+      .map(([key, value]) => [
+        key,
+        configDelta(before[key], value, spec?.fields?.find((field) => Object.hasOwn(field, key))?.[key]),
+      ])
       .filter(([, value]) => value !== undefined),
   )
   return Object.keys(changes).length ? changes : undefined
 }
 
-export function delta(row, updated, plugin = true) {
+export function delta(row, updated, plugin = true, schema) {
   const result = {}
   for (const [key, value] of Object.entries(updated)) {
     if (generated.includes(key)) continue
-    if (row && plugin && key === 'config') {
-      const changes = configDelta(row.config, value)
-      if (changes !== undefined) result.config = changes
+    const spec = schema?.fields?.find((field) => Object.hasOwn(field, key))?.[key]
+    if (row && ((plugin && key === 'config') || spec?.type === 'record')) {
+      const changes = configDelta(row[key], value, spec)
+      if (changes !== undefined) result[key] = changes
     } else if (!row || JSON.stringify(row[key]) !== JSON.stringify(value)) result[key] = value
   }
   return result

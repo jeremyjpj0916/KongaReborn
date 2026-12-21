@@ -1,7 +1,9 @@
 <script setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, onMounted, nextTick } from 'vue'
 import { X, Pencil } from '@lucide/vue'
-import { delta, fields, parse, parseJSON, format } from './form.js'
+import { delta, fields, parseJSON } from './form.js'
+import { draft, read, entries, unsupportedFields } from './schema.js'
+import { validate } from './validation.js'
 import Field from './Field.vue'
 const props = defineProps(['api', 'path', 'row', 'inspect', 'info', 'locked', 'name'])
 const emit = defineEmits(['close', 'saved', 'edit'])
@@ -13,14 +15,12 @@ const raw = ref(false),
   busy = ref(false),
   dialog = ref()
 const original = props.row || {}
-const record = ref(delta(null, original))
 const json = ref(''),
   schema = ref(null),
-  config = ref([]),
-  draft = ref({}),
-  options = ref({})
-// The active schema can come from the original row even if the draft omits name.
-const plugin = ref('')
+  tree = ref(null),
+  plugin = ref(''),
+  issue = ref('')
+let base, extension
 const parent = { consumers: 'consumer', upstreams: 'upstream', services: 'service', routes: 'route' }[
   props.path.split('/')[0]
 ]
@@ -41,57 +41,59 @@ const preferred = {
   consumers: ['username', 'custom_id', 'tags'],
   upstreams: ['name', 'algorithm', 'tags'],
 }
+const visible = computed(() =>
+  entries(schema.value).filter(([key]) => !isPlugin || !['name', 'config'].includes(key)),
+)
 const main = computed(() =>
-  (schema.value ?? []).filter(
+  visible.value.filter(
     ([key, spec]) =>
       !preferred[type] || preferred[type].includes(key) || (spec.required && spec.default == null),
   ),
 )
-const advanced = computed(() => (schema.value ?? []).filter((entry) => !main.value.includes(entry)))
-function fill(entries, row) {
-  return Object.fromEntries(entries.map(([key, spec]) => [key, format(row?.[key], spec)]))
-}
-async function pluginFields(name) {
-  if (!name) return []
-  if (name === plugin.value) return config.value
-  const data = await props.api('schemas/plugins/' + name)
-  const spec = fields(data).find(([key]) => key === 'config')?.[1]
-  if (!Array.isArray(spec?.fields)) throw new Error('Missing plugin configuration schema')
-  return fields(spec)
+const advanced = computed(() => visible.value.filter((entry) => !main.value.includes(entry)))
+const unknown = computed(() => (schema.value ? unsupportedFields(schema.value) : []))
+
+async function schemaFor(data) {
+  if (!base) {
+    const entity = await props.api('schemas/' + type)
+    const editable = fields(entity).filter(([key]) => !(nested && key === parent))
+    if (!editable.length) throw new Error('Missing schema fields')
+    base = { ...entity, type: 'record', fields: editable.map(([k, v]) => ({ [k]: v })) }
+  }
+  if (!isPlugin) return base
+  const name = data.name ?? original.name
+  if (!name) return base
+  if (extension?.name !== name) {
+    const pluginSchema = await props.api('schemas/plugins/' + encodeURIComponent(name))
+    const config = entries(pluginSchema).find(([k]) => k === 'config')?.[1]
+    if (!Array.isArray(config?.fields)) throw new Error('Missing plugin configuration schema')
+    extension = { name, config, checks: pluginSchema.entity_checks }
+  }
+  return {
+    ...base,
+    fields: [...base.fields.filter((field) => !field.config), { config: extension.config }],
+    entity_checks: [...(base.entity_checks ?? []), ...(extension.checks ?? [])],
+  }
 }
 async function showForm(data) {
-  if (!schema.value) {
-    const entries = fields(await props.api('schemas/' + type))
-    if (!entries.length) throw new Error('Missing schema fields')
-    schema.value = entries.filter(
-      ([key]) => !(nested && key === parent) && !(isPlugin && ['name', 'config'].includes(key)),
-    )
-  }
-  const name = isPlugin ? (data.name ?? original.name ?? '') : ''
-  const entries = await pluginFields(name)
-  const values = fill(schema.value, data)
-  const settings = fill(entries, data.config)
-  record.value = data
-  draft.value = values
-  plugin.value = name
-  config.value = entries
-  options.value = settings
+  const definition = await schemaFor(data)
+  const next = draft(definition, data)
+  schema.value = definition
+  tree.value = next
+  plugin.value = isPlugin ? (data.name ?? original.name ?? '') : ''
   raw.value = false
 }
 async function changePlugin(event) {
   const name = event.target.value
-  // Keep the previous selection and its settings together until the new schema loads.
   event.target.value = plugin.value
   busy.value = true
   error.value = ''
   try {
-    const entries = await pluginFields(name)
-    record.value = { ...record.value, name, config: {} }
-    plugin.value = name
-    config.value = entries
-    options.value = fill(entries)
+    // Keep the previous selection intact if discovery fails.
+    const current = readForm()
+    await showForm({ ...current, name, config: {} })
   } catch (e) {
-    error.value = e.message
+    report(e)
   } finally {
     busy.value = false
   }
@@ -99,51 +101,44 @@ async function changePlugin(event) {
 onMounted(async () => {
   dialog.value.showModal()
   if (props.inspect) return
+  const data = delta(null, original)
   busy.value = true
   try {
-    await showForm(record.value)
+    await showForm(data)
   } catch (e) {
     error.value = 'Schema unavailable. ' + e.message
-    json.value = JSON.stringify(record.value, null, 2)
+    json.value = JSON.stringify(data, null, 2)
     raw.value = true
   } finally {
     busy.value = false
   }
 })
-function apply(entries, values, source) {
-  let updated = source
-  for (const [key, spec] of entries) {
-    if (values[key] === format(source?.[key], spec)) continue
-    if (values[key] === '' && !Object.hasOwn(source ?? {}, key)) continue
-    if (updated === source) updated = { ...source }
-    try {
-      updated[key] = parse(values[key], spec)
-    } catch {
-      throw new Error('Check the JSON or number in ' + key)
-    }
-  }
-  return updated
+function report(e) {
+  error.value = e.message
+  issue.value = e.path ?? ''
+  if (!issue.value || raw.value) return
+  nextTick(() => {
+    const target = issue.value === 'name' && isPlugin ? 'plugin' : issue.value
+    const control =
+      dialog.value?.querySelector('#' + CSS.escape(target)) ??
+      dialog.value?.querySelector('[data-field="' + CSS.escape(target) + '"] summary')
+    if (!control) return
+    for (let parent = control.parentElement; parent; parent = parent.parentElement)
+      if (parent.tagName === 'DETAILS') parent.open = true
+    control.focus()
+    control.scrollIntoView({ block: 'nearest' })
+  })
 }
 function readForm() {
+  issue.value = ''
   if (raw.value) {
-    const obj = parseJSON(json.value)
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('Enter a JSON object')
-    return obj
+    const data = parseJSON(json.value)
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Enter a JSON object')
+    return data
   }
-  // An incomplete exponent exposes the same empty value as an intentional clear.
   const invalid = dialog.value.querySelector('input[type="number"]:invalid')
-  if (invalid) {
-    const details = invalid.closest('details')
-    if (details) details.open = true
-    invalid.focus()
-    throw new Error('Check the number in ' + invalid.id)
-  }
-  const data = apply(schema.value, draft.value, record.value)
-  if (isPlugin) {
-    const settings = apply(config.value, options.value, record.value.config)
-    if (settings !== record.value.config) return { ...data, config: settings }
-  }
-  return data
+  if (invalid) throw Object.assign(new Error('Check the number in ' + invalid.id), { path: invalid.id })
+  return read(tree.value)
 }
 async function toggle() {
   if (busy.value) return
@@ -157,7 +152,7 @@ async function toggle() {
       raw.value = true
     }
   } catch (e) {
-    error.value = e.message
+    report(e)
   } finally {
     busy.value = false
   }
@@ -167,7 +162,17 @@ async function save() {
   busy.value = true
   error.value = ''
   try {
-    const payload = delta(props.row, readForm(), isPlugin)
+    const data = readForm()
+    // Keep raw JSON available when schema discovery itself is unavailable.
+    const definition = raw.value ? await schemaFor(data).catch(() => null) : schema.value
+    const payload = delta(props.row, data, isPlugin, definition)
+    if (definition) {
+      const [first] = validate(definition, payload, props.row)
+      if (first)
+        throw Object.assign(new Error([first.path, first.message].filter(Boolean).join(' · ')), {
+          path: first.path,
+        })
+    }
     if (props.row && !Object.keys(payload).length)
       throw new Error('No changes to save. To clear a field, set it to null.')
     const result = props.row
@@ -175,7 +180,7 @@ async function save() {
       : await props.api(props.path, 'POST', payload)
     emit('saved', result)
   } catch (e) {
-    error.value = e.message
+    report(e)
   } finally {
     busy.value = false
   }
@@ -193,7 +198,7 @@ async function save() {
         <small>{{
           raw
             ? 'Use null to clear fields. Omitted fields stay unchanged on edit.'
-            : 'Defaults are applied by Kong.'
+            : 'Kong ' + info.version + ' · Defaults apply when omitted.'
         }}</small><button type="button" :disabled="busy" @click="toggle">
           {{ raw ? 'Form' : 'JSON' }}
         </button>
@@ -207,6 +212,9 @@ async function save() {
         spellcheck="false"
       />
       <template v-else-if="schema">
+        <p v-if="unknown.length" class="schema-note">
+          JSON fields for this gateway · {{ unknown.join(', ') }}
+        </p>
         <div v-if="isPlugin" class="field">
           <label for="plugin">Plugin *</label>
           <select id="plugin" :value="plugin" :disabled="!!row || busy" @change="changePlugin">
@@ -216,34 +224,42 @@ async function save() {
           </select>
         </div>
         <Field
-          v-for="[key, spec] in main"
+          v-for="[key] in main"
           :key="key"
           :field="key"
-          :spec="spec"
+          :node="tree.children[key]"
           :api="api"
-          v-model="draft[key]"
+          :issue="issue"
         />
-        <details v-if="advanced.length">
+        <details class="advanced" v-if="advanced.length">
           <summary>Advanced fields</summary>
           <Field
-            v-for="[key, spec] in advanced"
+            v-for="[key] in advanced"
             :key="key"
             :field="key"
-            :spec="spec"
+            :node="tree.children[key]"
             :api="api"
-            v-model="draft[key]"
+            :issue="issue"
           />
         </details>
-        <template v-if="isPlugin && plugin" :key="plugin"
-          ><h3>Plugin configuration</h3>
+        <template v-if="isPlugin && plugin" :key="plugin">
+          <h3>Plugin configuration</h3>
           <Field
-            v-for="[key, spec] in config"
+            v-for="(child, key) in tree.children.config?.children"
             :key="key"
             :field="'config.' + key"
-            :spec="spec"
+            :node="child"
             :api="api"
-            v-model="options[key]"
-        /></template>
+            :issue="issue"
+          />
+          <Field
+            v-if="tree.children.config?.kind === 'json'"
+            field="config"
+            :node="tree.children.config"
+            :api="api"
+            :issue="issue"
+          />
+        </template>
       </template>
     </div>
     <p v-if="error" role="alert" class="error">{{ error }}</p>

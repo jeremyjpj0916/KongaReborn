@@ -217,9 +217,10 @@ test('base schema retry restores fields and a string list containing commas', as
   await button(page, 'Edit').click()
   await expect(page.getByRole('alert')).toBeVisible()
   await button(page, 'Form').click()
-  const tags = page.locator('#tags')
-  const values = JSON.parse(await tags.inputValue())
-  await tags.fill(JSON.stringify([...values, 'three']))
+  await page.locator('details[data-path="tags"] > summary').click()
+  await expect(page.locator('[id="tags.0"]')).toHaveValue('one,two')
+  await button(page, 'Add to tags').click()
+  await page.locator('[id="tags.1"]').fill('three')
   await save(page)
   expect(gateway.writes[0].payload).toEqual({ tags: ['one,two', 'three'] })
 })
@@ -249,4 +250,111 @@ test('key set picker uses the registered path and follows manual UUID edits', as
   await expect(input).toHaveValue(second)
   await save(page)
   expect(gateway.writes[0].payload).toEqual({ set: { id: second } })
+})
+
+test('a new plugin schema renders nested arrays, editable maps, constraints and help', async ({
+  gateway,
+}) => {
+  const page = await gateway.open('Plugins')
+  const base = gateway.get['/plugins'].data[0]
+  const config = {
+    mode: 'local',
+    pools: [
+      { name: 'east', weight: 1, extra: false },
+      { name: 'west', weight: 2 },
+    ],
+    labels: { a: 'one', b: 'two' },
+    vendor: { flag: true },
+  }
+  gateway.get['/plugins'] = { data: [{ ...base, config }] }
+  gateway.get['/schemas/plugins/rate-limiting'] = {
+    fields: [
+      {
+        config: {
+          type: 'record',
+          fields: [
+            { mode: { type: 'string', one_of: ['local', 'remote'], default: 'local' } },
+            { endpoint: { type: 'string', description: 'Remote endpoint hostname' } },
+            {
+              pools: {
+                type: 'array',
+                elements: {
+                  type: 'record',
+                  fields: [
+                    { name: { type: 'string', required: true } },
+                    { weight: { type: 'integer', between: [1, 10] } },
+                  ],
+                },
+              },
+            },
+            { labels: { type: 'map', keys: { type: 'string' }, values: { type: 'string' } } },
+            { vendor: { type: 'future_type' } },
+          ],
+        },
+      },
+    ],
+    entity_checks: [
+      {
+        conditional: {
+          if_field: 'config.mode',
+          if_match: { eq: 'remote' },
+          then_field: 'config.endpoint',
+          then_match: { required: true },
+        },
+      },
+    ],
+  }
+  await button(page, 'Refresh').click()
+  await button(page, 'Edit').click()
+  const input = (path) => page.locator('[id="config.' + path + '"]')
+  const expand = (path) => page.locator('details[data-path="config.' + path + '"] > summary').click()
+  await expect(page.getByText('Remote endpoint hostname')).toBeVisible()
+  await expect(page.locator('label[for="config.endpoint"]')).toHaveAttribute(
+    'title',
+    'Remote endpoint hostname',
+  )
+  await expect(page.getByText('Default local', { exact: true })).toBeVisible()
+  await expect(page.locator('.schema-note')).toContainText('future_type')
+  await input('mode').selectOption('remote')
+  await button(page, 'Save changes').click()
+  await expect(page.getByRole('alert')).toContainText('config.endpoint')
+  await expect(input('endpoint')).toBeFocused()
+  await input('endpoint').fill('west.example.org')
+  await expand('pools')
+  await button(page, 'Move config.pools 1 down').click()
+  await expand('pools.1')
+  await expect(input('pools.1.name')).toHaveValue('east')
+  await input('pools.1.weight').fill('15')
+  await expand('pools')
+  await button(page, 'Save changes').click()
+  await expect(input('pools.1.weight')).toBeFocused()
+  await input('pools.1.weight').fill('3')
+  await button(page, 'Remove config.pools 1').click()
+  await button(page, 'Add to config.pools').click()
+  await expand('pools.1')
+  await input('pools.1.name').fill('central')
+  await expand('labels')
+  await button(page, 'Remove config.labels 1').click()
+  await button(page, 'Add to config.labels').click()
+  await input('labels.1.key').fill('b')
+  await button(page, 'JSON').click()
+  await expect(page.getByRole('alert')).toContainText('unique')
+  await input('labels.1.key').fill('c')
+  await input('labels.1').fill('three')
+  await button(page, 'Move config.labels 2 up').click()
+  await expect(input('labels.0.key')).toHaveValue('c')
+  expect(gateway.writes).toHaveLength(0)
+  await button(page, 'JSON').click()
+  const json = JSON.parse(await page.getByLabel('JSON', { exact: true }).inputValue())
+  expect(json.config.vendor).toEqual(config.vendor)
+  await button(page, 'Form').click()
+  await save(page)
+  expect(gateway.writes[0].payload).toEqual({
+    config: {
+      mode: 'remote',
+      endpoint: 'west.example.org',
+      pools: [{ name: 'east', weight: 3, extra: false }, { name: 'central' }],
+      labels: { b: 'two', c: 'three' },
+    },
+  })
 })
