@@ -90,7 +90,7 @@ export function read(node, path = '') {
       const location = path + '.' + i
       if (kind === 'map') {
         if (!key.trim() || keys.has(key))
-          throw problem(location + '.key', 'Enter a unique non-empty key')
+          throw problem('map-key:' + location, 'Enter a unique non-empty key')
         keys.add(key)
       }
       let value = read(child, location)
@@ -139,7 +139,7 @@ export function controlPath(root, error) {
     if (index == null || index < 0) return error.path
     const keyPath = map.path + '.' + map.key
     const target = path.slice(0, path.length - (error.path.length - map.path.length)) + '.' + index
-    if (map.isKey) return target + '.key'
+    if (map.isKey) return 'map-key:' + target
     path = target + error.path.slice(keyPath.length)
     node = node.items[index].node
     prefix = keyPath

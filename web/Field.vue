@@ -6,7 +6,15 @@ import { item } from './schema.js'
 
 const props = defineProps(['field', 'label', 'node', 'api', 'issue'])
 const spec = computed(() => props.node.spec)
-const title = computed(() => props.label ?? props.field.split('.').at(-1).replaceAll('_', ' '))
+const title = computed(
+  () =>
+    props.label ??
+    props.field
+      .split('.')
+      .at(-1)
+      .replaceAll('_', ' ')
+      .replace(/\b(http|https|tcp|tls|grpc|ip|dns|jwt|pem|sni)\b/g, (term) => term.toUpperCase()),
+)
 const description = computed(() =>
   typeof spec.value.description === 'string' ? spec.value.description : '',
 )
@@ -164,8 +172,8 @@ function remove(index) {
                   </button>
                 </div>
                 <template v-if="node.kind === 'map'">
-                  <label :for="field + '.' + i + '.key'">Key</label>
-                  <input :id="field + '.' + i + '.key'" v-model="entry.key" autocomplete="off" />
+                  <label :for="'map-key:' + field + '.' + i">Key</label>
+                  <input :id="'map-key:' + field + '.' + i" v-model="entry.key" autocomplete="off" />
                 </template>
                 <Field
                   :field="field + '.' + i"

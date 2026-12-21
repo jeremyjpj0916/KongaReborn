@@ -53,6 +53,7 @@ const main = computed(() =>
 const advanced = computed(() => visible.value.filter((entry) => !main.value.includes(entry)))
 const unknown = computed(() => (schema.value ? unsupportedFields(schema.value) : []))
 
+class PluginScopeError extends Error {}
 async function schemaFor(data) {
   if (!base) {
     const entity = await props.api('schemas/' + type)
@@ -72,7 +73,7 @@ async function schemaFor(data) {
   const byName = new Map(entries(base))
   for (const [key, spec] of extension.fields) {
     if (nested && key === parent) {
-      if (spec.eq === null) throw new Error('This plugin cannot be assigned to a ' + parent)
+      if (spec.eq === null) throw new PluginScopeError('This plugin cannot be assigned to a ' + parent)
       continue
     }
     byName.set(key, key === 'config' ? spec : { ...byName.get(key), ...spec })
@@ -172,7 +173,12 @@ async function save() {
   try {
     const data = readForm()
     // Keep raw JSON available when schema discovery itself is unavailable.
-    const definition = raw.value ? await schemaFor(data).catch(() => null) : schema.value
+    const definition = raw.value
+      ? await schemaFor(data).catch((error) => {
+          if (error instanceof PluginScopeError) throw error
+          return null
+        })
+      : schema.value
     const payload = delta(props.row, data, isPlugin, definition)
     if (definition) {
       const [first] = validate(definition, payload, props.row)

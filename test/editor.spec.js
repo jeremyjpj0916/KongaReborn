@@ -345,13 +345,13 @@ test('a new plugin schema renders nested arrays, editable maps, constraints and 
   await expand('labels')
   await button(page, 'Remove config.labels 1').click()
   await button(page, 'Add to config.labels').click()
-  await input('labels.1.key').fill('b')
+  await page.locator('[id="map-key:config.labels.1"]').fill('b')
   await button(page, 'JSON').click()
   await expect(page.getByRole('alert')).toContainText('unique')
-  await input('labels.1.key').fill('c')
+  await page.locator('[id="map-key:config.labels.1"]').fill('c')
   await input('labels.1').fill('three')
   await button(page, 'Move config.labels 2 up').click()
-  await expect(input('labels.0.key')).toHaveValue('c')
+  await expect(page.locator('[id="map-key:config.labels.0"]')).toHaveValue('c')
   expect(gateway.writes).toHaveLength(0)
   await button(page, 'JSON').click()
   const json = JSON.parse(await page.getByLabel('JSON', { exact: true }).inputValue())
@@ -387,7 +387,7 @@ test('map key and value errors reveal the correct row even with dotted keys', as
   const expand = () => page.locator('details[data-path="labels"] > summary').click()
   await page.locator('details.advanced > summary').click()
   await expand()
-  const key = page.locator('[id="labels.0.key"]')
+  const key = page.locator('[id="map-key:labels.0"]')
   const value = page.locator('[id="labels.0"]')
   await key.fill('a')
   await expand()
@@ -428,4 +428,47 @@ test('pasting a public key in a new nested PEM record preserves line breaks', as
   await button(page, 'Create key').click()
   await expect(page.locator('dialog')).toHaveCount(0)
   expect(gateway.writes[0].payload).toEqual({ pem: { public_key: text } })
+})
+
+test('raw JSON follows the same plugin scope restrictions as the form', async ({ gateway }) => {
+  gateway.get['/schemas/plugins/rate-limiting'].fields.push({ service: { type: 'foreign', eq: null } })
+  const page = await gateway.open('Services')
+  await page.getByRole('row').filter({ hasText: 'shop' }).getByText('Plugins').click()
+  await button(page, 'Add plugin').click()
+  await page.locator('#plugin').selectOption('rate-limiting')
+  await expect(page.getByRole('alert')).toContainText('cannot be assigned')
+  await button(page, 'JSON').click()
+  await page
+    .getByLabel('JSON', { exact: true })
+    .fill(JSON.stringify({ name: 'rate-limiting', config: { minute: 10 } }))
+  await button(page, 'Create plugin').click()
+  await expect(page.getByRole('alert')).toContainText('cannot be assigned')
+  expect(gateway.writes).toHaveLength(0)
+})
+
+test('record properties named key have separate focus targets from map keys', async ({ gateway }) => {
+  gateway.get['/schemas/services'] = {
+    fields: [
+      {
+        labels: {
+          type: 'map',
+          values: { type: 'record', fields: [{ key: { type: 'string', len_min: 2 } }] },
+        },
+      },
+    ],
+  }
+  gateway.get['/services'].data[0].labels = { first: { key: 'valid' } }
+  const page = await gateway.open('Services')
+  await button(page, 'Edit').click()
+  await page.locator('details.advanced > summary').click()
+  await page.locator('details[data-path="labels"] > summary').click()
+  const record = page.locator('details[data-path="labels.0"] > summary')
+  await record.click()
+  const input = page.locator('[id="labels.0.key"]')
+  await input.fill('a')
+  await record.click()
+  await button(page, 'Save changes').click()
+  await expect(input).toBeFocused()
+  await expect(page.locator('[id="map-key:labels.0"]')).toHaveValue('first')
+  expect(gateway.writes).toHaveLength(0)
 })

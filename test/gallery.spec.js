@@ -104,6 +104,7 @@ test('capture the storefront gallery on disposable Kong OSS', async ({ page }, t
 
     await row('checkout').getByRole('link', { name: 'Routes' }).click()
     await page.getByRole('button', { name: 'Switch to light theme' }).click()
+    await page.setViewportSize({ width: 1440, height: 1140 })
     await row('submit-order').getByRole('button', { name: 'Edit' }).click()
     await page.locator('details[data-path="hosts"] > summary').click()
     await expect(page.locator('[id="hosts.0"]')).toHaveValue('shop.example.org')
@@ -133,9 +134,13 @@ test('capture the storefront gallery on disposable Kong OSS', async ({ page }, t
     }
     const failures = page.locator('[id="healthchecks.passive.unhealthy.http_failures"]')
     await expect(failures).toHaveValue('1')
-    await failures.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    await page.locator('details[data-path="healthchecks"]').evaluate((el) => {
+      el.scrollIntoView({ block: 'start' })
+      el.closest('.fields').scrollBy(0, -10)
+    })
     await capture('health-checks')
     await page.getByRole('button', { name: 'Cancel' }).click()
+    await page.setViewportSize({ width: 1440, height: 960 })
     await row('checkout.example.org').getByRole('link', { name: 'Target health' }).click()
     await expect(page.getByText('HEALTHY', { exact: true })).toHaveCount(4)
     await expect(row('192.0.2.13:8443')).toContainText('UNHEALTHY')
