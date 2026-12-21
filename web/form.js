@@ -65,7 +65,8 @@ function isRecord(value) {
 function configDelta(before, after, spec) {
   // Maps, unlike records, have user-defined keys. Include removals and renames
   // by submitting the complete map.
-  if (spec?.type === 'map') return JSON.stringify(before) === JSON.stringify(after) ? undefined : after
+  if (spec && (spec.type !== 'record' || spec.abstract))
+    return JSON.stringify(before) === JSON.stringify(after) ? undefined : after
   if (!isRecord(before) || !isRecord(after) || !Object.keys(after).length)
     return JSON.stringify(before) === JSON.stringify(after) ? undefined : after
   const changes = Object.fromEntries(

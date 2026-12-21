@@ -221,6 +221,15 @@ test('base schema retry restores fields and a string list containing commas', as
   await expect(page.locator('[id="tags.0"]')).toHaveValue('one,two')
   await button(page, 'Add to tags').click()
   await page.locator('[id="tags.1"]').fill('three')
+  await page.locator('[id="tags.0"]').fill('')
+  await button(page, 'JSON').click()
+  expect(JSON.parse(await page.getByLabel('JSON', { exact: true }).inputValue()).tags).toEqual([
+    '',
+    'three',
+  ])
+  await button(page, 'Form').click()
+  await page.locator('details[data-path="tags"] > summary').click()
+  await page.locator('[id="tags.0"]').fill('one,two')
   await save(page)
   expect(gateway.writes[0].payload).toEqual({ tags: ['one,two', 'three'] })
 })
@@ -357,4 +366,66 @@ test('a new plugin schema renders nested arrays, editable maps, constraints and 
       labels: { b: 'two', c: 'three' },
     },
   })
+})
+
+test('map key and value errors reveal the correct row even with dotted keys', async ({ gateway }) => {
+  gateway.get['/schemas/services'] = {
+    fields: [
+      {
+        labels: {
+          type: 'map',
+          len_max: 1,
+          keys: { type: 'string', len_min: 2 },
+          values: { type: 'string', len_min: 2 },
+        },
+      },
+    ],
+  }
+  gateway.get['/services'].data[0].labels = { 'old.key': 'ok' }
+  const page = await gateway.open('Services')
+  await button(page, 'Edit').click()
+  const expand = () => page.locator('details[data-path="labels"] > summary').click()
+  await page.locator('details.advanced > summary').click()
+  await expand()
+  const key = page.locator('[id="labels.0.key"]')
+  const value = page.locator('[id="labels.0"]')
+  await key.fill('a')
+  await expand()
+  await button(page, 'Save changes').click()
+  await expect(key).toBeFocused()
+  await key.fill('new.key')
+  await value.fill('x')
+  await expand()
+  await button(page, 'Save changes').click()
+  await expect(value).toBeFocused()
+  await value.fill('valid')
+  await save(page)
+  expect(gateway.writes[0].payload).toEqual({ labels: { 'new.key': 'valid' } })
+})
+
+test('plugin-specific constraints override base fields before submitting', async ({ gateway }) => {
+  gateway.get['/schemas/plugins/rate-limiting'].fields.push({
+    consumer: { type: 'foreign', reference: 'consumers', eq: null },
+  })
+  const page = await gateway.open('Plugins')
+  await button(page, 'Edit').click()
+  await page.locator('#consumer').fill(crypto.randomUUID())
+  await button(page, 'Save changes').click()
+  await expect(page.getByRole('alert')).toContainText('consumer')
+  expect(gateway.writes).toHaveLength(0)
+})
+
+test('pasting a public key in a new nested PEM record preserves line breaks', async ({ gateway }) => {
+  gateway.get['/keys'] = { data: [] }
+  gateway.get['/schemas/keys'] = {
+    fields: [{ pem: { type: 'record', fields: [{ public_key: { type: 'string' } }] } }],
+  }
+  const page = await gateway.open('Keys')
+  await button(page, 'Add key').click()
+  await page.locator('details[data-path="pem"] > summary').click()
+  const text = 'example first line\nsecond line\n'
+  await page.locator('textarea[id="pem.public_key"]').fill(text)
+  await button(page, 'Create key').click()
+  await expect(page.locator('dialog')).toHaveCount(0)
+  expect(gateway.writes[0].payload).toEqual({ pem: { public_key: text } })
 })

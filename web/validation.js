@@ -39,7 +39,8 @@ function effective(spec, input, original) {
     return value.map((item) => effective(spec.elements, item))
   if (!record(value)) return value
 
-  const previous = record(original) ? original : {}
+  // Records merge by field in Kong. A supplied map replaces all old entries.
+  const previous = spec.type !== 'map' && record(original) ? original : {}
   const result = Object.assign(Object.create(null), previous, value)
   const entries =
     spec.type === 'map' ? Object.keys(result).map((key) => [key, spec.values]) : fields(spec)
@@ -79,6 +80,9 @@ function failure(spec, value) {
   if (Object.hasOwn(spec, 'eq') && !equal(value, spec.eq)) return 'Must equal ' + JSON.stringify(spec.eq)
   if (Object.hasOwn(spec, 'ne') && equal(value, spec.ne))
     return 'Must differ from ' + JSON.stringify(spec.ne)
+  // Only exact literal Lua matches are portable to the browser.
+  if (literal(spec.match) && value !== spec.match.slice(1, -1))
+    return 'Must equal ' + spec.match.slice(1, -1)
   if (Array.isArray(spec.one_of) && !spec.one_of.some((option) => equal(value, option)))
     return 'Must be one of ' + spec.one_of.map((option) => JSON.stringify(option)).join(', ')
   if (typeof value === 'number') {
@@ -104,9 +108,12 @@ function failure(spec, value) {
   }
 }
 
+const literal = (pattern) => typeof pattern === 'string' && /^\^[a-zA-Z0-9_ ]+\$$/.test(pattern)
+
 // An unknown predicate cannot safely select either branch (including else_match).
 const predicates = new Set([
   'type',
+  'match',
   'required',
   'eq',
   'ne',
@@ -123,6 +130,7 @@ function matches(spec, value) {
   if (!record(spec)) return
   const keys = Object.keys(spec)
   if (!keys.length || keys.some((key) => !predicates.has(key))) return
+  if ('match' in spec && !literal(spec.match)) return
   if ('type' in spec && !own(types, spec.type)) return
   if (value == null) return spec.eq === null && !failure(spec, value)
   if (('gt' in spec || 'between' in spec) && typeof value !== 'number') return
@@ -202,9 +210,17 @@ function visit(spec, value, before, path, errors, patch) {
     if (spec.type === 'map') {
       for (const [key, item] of Object.entries(value)) {
         const child = join(path, key)
+        const start = errors.length
         if (!existing || !Object.hasOwn(before, key))
           visit(spec.keys, key, undefined, child, errors, false)
-        visit(spec.values, item, own(before, key), child, errors, existing)
+        const afterKey = errors.length
+        if (!existing || !equal(item, own(before, key)))
+          visit(spec.values, item, undefined, child, errors, false)
+        // Retain the exact map key, including dots, for the UI's row lookup.
+        for (let i = start; i < errors.length; i++) {
+          const error = errors[i]
+          ;(error.maps ??= []).unshift({ path, key, isKey: i < afterKey })
+        }
       }
     } else {
       for (const [key, field] of fields(spec))

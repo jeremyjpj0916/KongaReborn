@@ -2,7 +2,7 @@
 import { computed, ref, onMounted, nextTick } from 'vue'
 import { X, Pencil } from '@lucide/vue'
 import { delta, fields, parseJSON } from './form.js'
-import { draft, read, entries, unsupportedFields } from './schema.js'
+import { draft, read, entries, unsupportedFields, controlPath } from './schema.js'
 import { validate } from './validation.js'
 import Field from './Field.vue'
 const props = defineProps(['api', 'path', 'row', 'inspect', 'info', 'locked', 'name'])
@@ -67,12 +67,20 @@ async function schemaFor(data) {
     const pluginSchema = await props.api('schemas/plugins/' + encodeURIComponent(name))
     const config = entries(pluginSchema).find(([k]) => k === 'config')?.[1]
     if (!Array.isArray(config?.fields)) throw new Error('Missing plugin configuration schema')
-    extension = { name, config, checks: pluginSchema.entity_checks }
+    extension = { name, fields: fields(pluginSchema), checks: pluginSchema.entity_checks }
+  }
+  const byName = new Map(entries(base))
+  for (const [key, spec] of extension.fields) {
+    if (nested && key === parent) {
+      if (spec.eq === null) throw new Error('This plugin cannot be assigned to a ' + parent)
+      continue
+    }
+    byName.set(key, key === 'config' ? spec : { ...byName.get(key), ...spec })
   }
   return {
     ...base,
-    fields: [...base.fields.filter((field) => !field.config), { config: extension.config }],
-    entity_checks: [...(base.entity_checks ?? []), ...(extension.checks ?? [])],
+    fields: Array.from(byName, ([key, spec]) => ({ [key]: spec })),
+    entity_checks: [base.entity_checks, extension.checks].filter(Array.isArray).flat(),
   }
 }
 async function showForm(data) {
@@ -170,7 +178,7 @@ async function save() {
       const [first] = validate(definition, payload, props.row)
       if (first)
         throw Object.assign(new Error([first.path, first.message].filter(Boolean).join(' · ')), {
-          path: first.path,
+          path: raw.value ? first.path : controlPath(tree.value, first),
         })
     }
     if (props.row && !Object.keys(payload).length)

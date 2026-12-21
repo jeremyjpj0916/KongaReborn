@@ -125,12 +125,12 @@ test('map keys, record values, arrays and sets report full paths and UTF-8 byte 
   assert.deepEqual(paths(schema, { rules: [{ ok: { tags: {} } }] }), ['rules.0.ok.tags'])
 })
 
-test('PATCH merges map records but replaces array elements and checks new records', () => {
+test('PATCH replaces maps and array elements and checks new records', () => {
   const item = { type: 'record', fields: [{ id: { required: true } }, { weight: { gt: 0 } }] }
   const fields = [{ list: { type: 'array', elements: item } }, { map: { type: 'map', values: item } }]
   const row = { list: [{ weight: -1 }, { id: 2 }], map: { old: { id: 1 } } }
   const edit = { list: [{ weight: -1 }, { weight: 2 }], map: { old: { weight: 1 }, new: {} } }
-  assert.deepEqual(paths({ fields }, edit, row), ['list.1.id', 'map.new.id'])
+  assert.deepEqual(paths({ fields }, edit, row), ['list.1.id', 'map.old.id', 'map.new.id'])
 })
 
 test('entity groups count false and zero, skip empty collections and compare distinct values', () => {
@@ -186,4 +186,28 @@ test('leaves auto fields, Lua patterns and unsupported conditional predicates to
   }
   assert.deepEqual(validate(schema, { name: '123' }), [])
   assert.deepEqual(validate(schema, { name: '123', id: 'generated' }), [])
+})
+
+test('validates exact conditional matches and required fields on renamed maps', () => {
+  const schema = {
+    fields: [
+      { mode: { type: 'string' } },
+      { header: { type: 'string' } },
+      { names: { type: 'map', len_min: 1, len_max: 1, values: { type: 'string' } } },
+    ],
+    entity_checks: [
+      {
+        conditional: {
+          if_field: 'mode',
+          if_match: { match: '^header$' },
+          then_field: 'header',
+          then_match: { required: true },
+        },
+      },
+    ],
+  }
+  assert.deepEqual(paths(schema, { mode: 'header' }), ['header'])
+  const row = { names: { previous: 'abc' } }
+  assert.deepEqual(paths(schema, { names: { next: 'abc' } }, row), [])
+  assert.deepEqual(paths(schema, { names: {} }, row), ['names'])
 })

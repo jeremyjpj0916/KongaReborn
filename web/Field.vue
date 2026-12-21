@@ -66,9 +66,16 @@ const choices = computed(() =>
 const multiline = computed(
   () =>
     props.node.kind === 'json' ||
-    ['cert', 'key', 'key_alt', 'cert_alt', 'rsa_public_key', 'jwk'].includes(
-      props.field.split('.').at(-1),
-    ) ||
+    [
+      'cert',
+      'key',
+      'key_alt',
+      'cert_alt',
+      'rsa_public_key',
+      'public_key',
+      'private_key',
+      'jwk',
+    ].includes(props.field.split('.').at(-1)) ||
     props.node.text?.includes('\n'),
 )
 function move(index, delta) {

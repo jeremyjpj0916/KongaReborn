@@ -17,7 +17,8 @@ export function unsupportedFields(schema) {
     } else if (spec.type === 'map') {
       if (spec.keys) visit(spec.keys, path + '.<key>')
       if (spec.values) visit(spec.values, path + '.<value>')
-    } else if (![...scalars, 'any'].includes(spec.type)) result.push(path + ' (' + spec.type + ')')
+    } else if (![...scalars, 'any', 'json'].includes(spec.type))
+      result.push(path + ' (' + spec.type + ')')
   }
   visit({ ...schema, type: 'record' }, '')
   return result
@@ -93,6 +94,8 @@ export function read(node, path = '') {
         keys.add(key)
       }
       let value = read(child, location)
+      if (value === null && child.spec.type === 'string' && child.original !== null && child.text === '')
+        value = ''
       if (value === undefined) {
         if (child.kind === 'record') value = {}
         else if (child.kind === 'list') value = []
@@ -121,4 +124,25 @@ export function read(node, path = '') {
 
 function problem(path, message) {
   return Object.assign(new Error(message + ' in ' + path), { path })
+}
+
+// Maps use arbitrary (possibly dotted) keys in errors and numeric row IDs in the form.
+export function controlPath(root, error) {
+  let path = error.path
+  let node = root
+  let prefix = ''
+  for (const map of error.maps ?? []) {
+    const remainder = map.path.slice(prefix.length).replace(/^\./, '')
+    if (remainder)
+      for (const part of remainder.split('.')) node = node?.children?.[part] ?? node?.items?.[part]?.node
+    const index = node?.items?.findIndex((item) => item.key === map.key)
+    if (index == null || index < 0) return error.path
+    const keyPath = map.path + '.' + map.key
+    const target = path.slice(0, path.length - (error.path.length - map.path.length)) + '.' + index
+    if (map.isKey) return target + '.key'
+    path = target + error.path.slice(keyPath.length)
+    node = node.items[index].node
+    prefix = keyPath
+  }
+  return path
 }
