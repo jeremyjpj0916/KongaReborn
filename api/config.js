@@ -6,11 +6,12 @@ function parseList(raw, key, fallback) {
   if (raw === undefined) return fallback
   try {
     const entries = JSON.parse(raw)
-    if (Array.isArray(entries) && entries.length) return entries
+    if (Array.isArray(entries) && entries.length && entries.every((entry) => entry instanceof Object))
+      return entries
   } catch {
     /* Do not include configuration secrets in startup errors. */
   }
-  throw new Error(key + ' must be a non-empty JSON array')
+  throw new Error(key + ' must be a non-empty JSON array of objects')
 }
 
 function digest(value) {
@@ -84,13 +85,14 @@ export function config(env) {
   return {
     nodes,
     authenticate(header) {
-      if (!header?.startsWith('Basic ')) return
+      if (!/^basic /i.test(header)) return
       const input = Buffer.from(header.slice(6), 'base64').toString()
       const index = input.indexOf(':')
       const username = input.slice(0, index)
       const user = credentials.get(username)
-      if (index > 0 && user && timingSafeEqual(user.password, digest(input.slice(index + 1))))
-        return { username, readOnly: user.readOnly }
+      // Compare even for an unknown name so the response time does not reveal it.
+      const matches = timingSafeEqual(user?.password ?? digest(''), digest(input.slice(index + 1)))
+      if (index > 0 && user && matches) return { username, readOnly: user.readOnly }
     },
   }
 }

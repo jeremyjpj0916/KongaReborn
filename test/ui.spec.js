@@ -11,6 +11,9 @@ test('manage services and plugins on a disposable gateway', async ({ browser }) 
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (err) => errors.push(err.message))
+  page.on('console', (entry) => {
+    if (/Content Security Policy/i.test(entry.text())) errors.push(entry.text())
+  })
   page.on('response', (res) => {
     if (res.status() >= 400 && res.status() !== 401) errors.push(res.status() + ' ' + res.url())
   })

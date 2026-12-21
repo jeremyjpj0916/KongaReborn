@@ -85,6 +85,8 @@ See [Admin API authentication](docs/admin-auth.md) for direct access, API key, B
 
 The server uses HTTP Basic authentication. For network access, terminate HTTPS at a trusted reverse proxy, restrict access to trusted administrators and protect the environment file. Everyone who can sign in can **read sensitive entities and export snapshots**. Read-only access blocks writes. It does not mask data.
 
+After 20 failed sign-ins from one address within a minute, the console rejects every signed-in request from it until that minute ends. Behind a reverse proxy every client shares the proxy's address, so set `KONGA_TRUST_PROXY` to that address to limit each client separately. With Compose, that is usually the Docker network gateway. Make sure the proxy sets or appends `X-Forwarded-For`.
+
 | Variable | Purpose |
 | --- | --- |
 | `KONGA_PASSWORD` | Password for the default admin account |
@@ -94,6 +96,7 @@ The server uses HTTP Basic authentication. For network access, terminate HTTPS a
 | `KONG_ADMIN_TOKEN` | Optional server-side `Kong-Admin-Token` header |
 | `KONG_WORKSPACE` | Optional workspace name or UUID for entity and schema requests |
 | `KONGA_NODES` | JSON array replacing the single-gateway settings |
+| `KONGA_TRUST_PROXY` | Comma-separated addresses or CIDR ranges of reverse proxies whose `X-Forwarded-For` header is trusted. Unset by default |
 | `HOST`, `PORT` | Defaults to `127.0.0.1` and `1337` outside Docker |
 
 When several gateways are configured, choose one before browsing. Links retain the selected gateway via a stable identifier based on its name, URL and workspace. Reordering connections preserves the selection. Renaming, removing or retargeting one invalidates its old links and requests. Every server start also issues a new configuration revision. Old tabs must refresh before writing again, even after a credential-only change. Use session affinity when running multiple instances. Give each connection a distinct name and workspace combination. Bookmark new links after upgrading from the original numeric IDs.
@@ -111,6 +114,7 @@ Node entries also accept `token`, `kong_api_key` and `authorization` for the Kon
 - List views request 25 records and follow opaque offsets only when needed. Selecting a row reuses the returned data. Related records load on demand.
 - Identical concurrent GETs share a single request per connection. Entity pages are never retained after completion. The server caches node metadata for 30 seconds and schemas for five minutes. Plugin writes invalidate node metadata. A metadata refresh clears cached schemas when the gateway version, edition, router flavor or plugin inventory changes.
 - The overview polls status every ten seconds and refreshes metadata every 30 seconds while visible. Moving to another view stops polling. Snapshot exports start with pages of 100 and reduce the page size for large responses with up to four concurrent workers and wait for all nested targets.
+- Browsers cache the hashed JavaScript, style and font files. They revalidate images. The page itself and all API responses are never stored.
 - The server uses Node's pooled fetch transport with a 12-second timeout. It rejects redirects and forwards only supported paths and configured gateway credentials.
 
 ## Development and verification
