@@ -34,6 +34,16 @@ function duplicateChecker() {
 function effective(spec, input, original) {
   let value = input === undefined ? original : input
   if (value === undefined && spec.default != null) value = spec.default
+  // Kong expands omitted required records on insert and fills child defaults.
+  // Preserve explicit nulls and never add these implicit values to a write.
+  if (
+    value === undefined &&
+    spec.type === 'record' &&
+    spec.required &&
+    !spec.abstract &&
+    Array.isArray(spec.fields)
+  )
+    value = {}
   if (spec.auto || value == null) return value
   if (Array.isArray(value) && record(spec.elements))
     return value.map((item) => effective(spec.elements, item))

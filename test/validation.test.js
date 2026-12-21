@@ -211,3 +211,43 @@ test('validates exact conditional matches and required fields on renamed maps', 
   assert.deepEqual(paths(schema, { names: { next: 'abc' } }, row), [])
   assert.deepEqual(paths(schema, { names: {} }, row), ['names'])
 })
+
+test('Kong expands a required record before evaluating child defaults and conditional rules', () => {
+  const schema = {
+    fields: [
+      {
+        config: {
+          type: 'record',
+          fields: [
+            { policy: { type: 'string', default: 'local' } },
+            {
+              redis: {
+                type: 'record',
+                required: true,
+                fields: [
+                  { host: { type: 'string' } },
+                  { port: { type: 'integer', required: true, default: 6379 } },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    ],
+    entity_checks: [
+      {
+        conditional: {
+          if_field: 'config.policy',
+          if_match: { eq: 'redis' },
+          then_field: 'config.redis.host',
+          then_match: { required: true },
+        },
+      },
+    ],
+  }
+  const body = { config: { policy: 'local' } }
+  assert.deepEqual(validate(schema, body), [])
+  assert.deepEqual(body, { config: { policy: 'local' } })
+  assert.deepEqual(paths(schema, { config: { redis: null } }), ['config.redis'])
+  assert.deepEqual(paths(schema, { config: { policy: 'redis' } }), ['config.redis.host'])
+})
