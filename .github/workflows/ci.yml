@@ -2,7 +2,9 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
+  merge_group:
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,17 +19,98 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      - name: Check release metadata
+        run: node scripts/release.js
+      - name: Only release commits already on main
+        if: github.ref_type == 'tag'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm test
       - run: npm run build
-      - if: matrix.node == 26
-        run: docker build -t konga-reborn:test .
+      - name: Build and smoke test the runtime image with Compose
+        if: matrix.node == 26
+        run: bash test/compose.sh konga-reborn:tested
+      - name: Install and smoke test the packaged CLI
+        if: matrix.node == 26
+        run: bash test/package.sh "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@v7
+        if: matrix.node == 26
+        with:
+          name: konga-reborn-npm
+          path: ${{ runner.temp }}/release/konga-reborn.tgz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Export the tested image
+        if: matrix.node == 26 && github.ref_type == 'tag'
+        run: docker image save konga-reborn:tested -o "$RUNNER_TEMP/release/image.tar"
+      - uses: actions/upload-artifact@v7
+        if: matrix.node == 26 && github.ref_type == 'tag'
+        with:
+          name: konga-reborn-image
+          path: ${{ runner.temp }}/release/image.tar
+          if-no-files-found: error
+          retention-days: 7
       - if: matrix.node == 24
         run: |
           npx playwright install --with-deps chromium --only-shell
           npm run test:gateway
+
+  # Never grant write permissions to PR tests. Publish the same bytes that passed CI.
+  publish:
+    needs: test
+    if: github.repository == 'jeremyjpj0916/KongaReborn' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: konga-reborn-publish-${{ matrix.artifact }}
+      queue: max
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        artifact: [npm, image]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          registry-url: https://npm.pkg.github.com
+          scope: '@jeremyjpj0916'
+          package-manager-cache: false
+      - name: Check channel order against current tags on main
+        run: |
+          channel=$(node scripts/release.js --verify-order)
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          echo "CHANNEL=$channel" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v8
+        with:
+          name: konga-reborn-${{ matrix.artifact }}
+      - name: Publish npm package to GitHub Packages
+        if: matrix.artifact == 'npm'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm publish ./konga-reborn.tgz --ignore-scripts --registry=https://npm.pkg.github.com --tag "$CHANNEL"
+      - name: Publish image to GitHub Container Registry
+        if: matrix.artifact == 'image'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image=ghcr.io/jeremyjpj0916/konga-reborn
+          docker image load -i image.tar
+          docker image tag konga-reborn:tested "$image:$VERSION"
+          docker image tag konga-reborn:tested "$image:$CHANNEL"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker push "$image:$VERSION"
+          docker push "$image:$CHANNEL"

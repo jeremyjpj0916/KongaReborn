@@ -10,7 +10,11 @@ A self-hosted administration console for **Kong Gateway 3.x**. This beta moderni
 
 Use the sun or moon button in the header to switch between the dark and [light theme](docs/overview-light.png). The console remembers your choice in this browser. [Download the gorilla artwork](docs/brand/gorilla.png).
 
-## Run locally
+## Build from source
+
+Follow the [step-by-step source build guide](docs/build.md) for prerequisites, environment settings, Node and Docker builds, startup checks and the local Kong test suite. For published builds, see [GitHub Packages, container images and release instructions](docs/releases.md).
+
+### Node quick start
 
 Use Node.js 24 or 26, npm, and an accessible Kong Admin API. The default URL is `http://127.0.0.1:8001`.
 
@@ -47,6 +51,10 @@ The [live test suite](test/live.js) runs against disposable Docker containers. T
 
 DB-less gateways and data planes are read-only in this console. Enterprise write operations require a writable Admin API and appropriate permissions. Licensed Enterprise writes, hybrid deployments and named workspaces have not been tested end to end. Konnect and Kong 1.x/2.x are outside this release’s scope. Check [Kong's release policy](https://developer.konghq.com/gateway/version-support-policy/) and [changelog](https://developer.konghq.com/gateway/changelog/) when selecting a gateway.
 
+## Connecting to protected gateways
+
+See [Admin API authentication](docs/admin-auth.md) for direct access, API key, Basic, signed HS256 and RS256 JWTs, an Admin Token or a static Authorization header. Console login and outbound gateway credentials are configured separately.
+
 ## Configuration
 
 The server uses HTTP Basic authentication. For network access, terminate HTTPS at a trusted reverse proxy, restrict access to trusted administrators and protect the environment file. Everyone who can sign in can **read sensitive entities and export snapshots**. Read-only access blocks writes. It does not mask data.
@@ -56,10 +64,13 @@ The server uses HTTP Basic authentication. For network access, terminate HTTPS a
 | `KONGA_PASSWORD` | Password for the default admin account |
 | `KONGA_USERS` | Optional JSON array of accounts replacing the default admin. Each has `username`, `password` and optional boolean `readOnly` |
 | `KONG_ADMIN_URL` | Gateway Admin API URL, including any reverse proxy prefix |
+| `KONG_ADMIN_AUTH_TYPE` | `default`, `key_auth`, `basic_auth` or `jwt`. See [credentials for each type](docs/admin-auth.md) |
 | `KONG_ADMIN_TOKEN` | Optional server-side `Kong-Admin-Token` header |
 | `KONG_WORKSPACE` | Optional workspace name or UUID for entity and schema requests |
 | `KONGA_NODES` | JSON array replacing the single-gateway settings |
 | `HOST`, `PORT` | Defaults to `127.0.0.1` and `1337` outside Docker |
+
+When several gateways are configured, choose one before browsing. Links retain the selected gateway via a stable identifier based on its name, URL and workspace. Reordering connections preserves the selection. Renaming, removing or retargeting one invalidates its old links and requests. Every server start also issues a new configuration revision. Old tabs must refresh before writing again, even after a credential-only change. Use session affinity when running multiple instances. Give each connection a distinct name and workspace combination. Bookmark new links after upgrading from the original numeric IDs.
 
 For example, set the following in the Node application's `.env` file. The Compose example passes the single-node variables only. To use JSON settings with Docker, pass them to the container explicitly.
 
@@ -67,13 +78,13 @@ For example, set the following in the Node application's `.env` file. The Compos
 KONGA_NODES='[{"name":"Development","kong_admin_url":"http://127.0.0.1:8001"},{"name":"Staging","kong_admin_url":"https://admin.example.org","workspace":"team-a","readOnly":true}]'
 ```
 
-Node entries also accept `token`, `kong_api_key` and `authorization` for the Kong admin token, API key and Authorization headers. All console accounts share the configured connection for a given node. Changes to environment settings require a restart.
+Node entries also accept `token`, `kong_api_key` and `authorization` for the Kong admin token, API key and Authorization headers. All console accounts share the configured connection for a given node. Restart the Node process after changing its environment. With Compose, run `docker compose up -d --force-recreate` to apply the new environment.
 
 ## API performance
 
 - List views request 25 records and follow opaque offsets only when needed. Selecting a row reuses the returned data. Related records load on demand.
 - Identical concurrent GETs share a single request per connection. Entity pages are never retained after completion. The server caches node metadata for 30 seconds and schemas for five minutes. Plugin writes invalidate node metadata.
-- The overview polls status every ten seconds while visible. Moving to another view stops polling. Snapshot exports read in pages of 100 with up to four concurrent workers and wait for all nested targets.
+- The overview polls status every ten seconds and refreshes metadata every 30 seconds while visible. Moving to another view stops polling. Snapshot exports start with pages of 100 and reduce the page size for large responses with up to four concurrent workers and wait for all nested targets.
 - The server uses Node's pooled fetch transport with a 12-second timeout. It rejects redirects and forwards only supported paths and configured gateway credentials.
 
 ## Development and verification
@@ -86,7 +97,7 @@ npx playwright install chromium --only-shell
 npm run test:gateway
 ```
 
-The last command requires Bash, curl and Docker. It bootstraps disposable gateways, runs the browser test on PostgreSQL-backed OSS and removes its containers. To test one DB-less release, run `npm run test:gateway -- kong/kong-gateway:3.16.0.5`. Rebuild after changing the UI. CI also builds the runtime image and checks Node 24 and 26.
+The last command requires Bash, curl, OpenSSL and Docker. It bootstraps disposable gateways, runs the browser test on PostgreSQL-backed OSS and removes its containers. To test one DB-less release, run `npm run test:gateway -- kong/kong-gateway:3.16.0.5`. Rebuild after changing the UI. CI also checks Node 24 and 26. Run `bash test/compose.sh` with Docker Compose to exercise the runtime image, authenticated assets, gateway changes and connection errors.
 
 ## Credits
 

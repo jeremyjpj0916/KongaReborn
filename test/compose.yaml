@@ -1,0 +1,37 @@
+x-gateway: &gateway
+  image: kong:3.9.5
+  environment:
+    KONG_DATABASE: 'off'
+    KONG_DECLARATIVE_CONFIG: /tmp/gateway.yml
+    KONG_ADMIN_LISTEN: 0.0.0.0:8001
+    KONG_NGINX_WORKER_PROCESSES: '1'
+    KONG_ANONYMOUS_REPORTS: 'off'
+  volumes:
+    - ./test/fixture.yml:/tmp/gateway.yml:ro
+  healthcheck:
+    test: ['CMD', 'kong', 'health']
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+services:
+  console:
+    # Keep the shipped build, command and environment. Avoid claiming the user's port.
+    ports: !override
+      - '127.0.0.1::1337'
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:1337/').then(r => process.exit(r.status === 401 ? 0 : 1))
+      interval: 2s
+      timeout: 5s
+      retries: 20
+  west:
+    <<: *gateway
+    hostname: west
+  east:
+    <<: *gateway
+    hostname: east

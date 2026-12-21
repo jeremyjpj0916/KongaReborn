@@ -1,13 +1,23 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { collections } from '../api/entities.js'
 import { simpleList } from './form.js'
 const props = defineProps(['field', 'spec', 'modelValue', 'api'])
 const emit = defineEmits(['update:modelValue'])
 const list = ref([]),
   error = ref('')
+const collection = computed(() =>
+  Object.keys(collections).find(
+    (path) => collections[path] === props.spec.reference || path === props.spec.reference,
+  ),
+)
+const selected = computed(() =>
+  list.value.some(({ id }) => id === props.modelValue) ? props.modelValue : '',
+)
 async function pick() {
+  error.value = ''
   try {
-    list.value = (await props.api(props.spec.reference + '?size=100')).data
+    list.value = (await props.api(collection.value + '?size=100')).data
     if (!list.value.length) error.value = 'No entries found'
   } catch (e) {
     error.value = e.message
@@ -37,15 +47,21 @@ async function pick() {
     </select>
     <textarea
       v-else-if="
-        (!simpleList(spec) && ['map', 'record', 'array', 'set'].includes(spec.type)) ||
+        ['map', 'record', 'array', 'set'].includes(spec.type) ||
         ['cert', 'key', 'key_alt', 'cert_alt', 'rsa_public_key', 'jwk'].includes(field)
       "
       :id="field"
       :value="modelValue"
       @input="emit('update:modelValue', $event.target.value)"
-      :placeholder="spec.type === 'string' ? '' : 'JSON'"
+      :placeholder="
+        simpleList(spec)
+          ? 'Comma-separated values or a JSON array'
+          : spec.type === 'string'
+            ? ''
+            : 'JSON'
+      "
       spellcheck="false"
-      rows="4"
+      :rows="simpleList(spec) ? 2 : 4"
     />
     <div v-else class="line">
       <input
@@ -53,26 +69,18 @@ async function pick() {
         :value="modelValue"
         @input="emit('update:modelValue', $event.target.value)"
         :type="['integer', 'number'].includes(spec.type) ? 'number' : 'text'"
-        :placeholder="
-          simpleList(spec)
-            ? 'Comma-separated values'
-            : spec.type === 'foreign'
-              ? 'UUID'
-              : String(spec.default ?? '')
-        "
+        :step="spec.type === 'number' ? 'any' : spec.type === 'integer' ? 1 : undefined"
+        :placeholder="spec.type === 'foreign' ? 'UUID' : String(spec.default ?? '')"
         autocomplete="off"
       />
-      <button
-        v-if="spec.type === 'foreign' && !list.length && spec.reference"
-        type="button"
-        @click="pick"
-      >
+      <button v-if="spec.type === 'foreign' && !list.length && collection" type="button" @click="pick">
         Browse
       </button>
     </div>
     <select
       v-if="list.length"
       :aria-label="'Select ' + field"
+      :value="selected"
       @change="emit('update:modelValue', $event.target.value)"
     >
       <option value="">Choose from first 100…</option>
@@ -80,6 +88,7 @@ async function pick() {
         {{ entry.name || entry.username || entry.id }}
       </option>
     </select>
+    <small v-if="simpleList(spec)">Use a JSON array for values containing commas.</small>
     <small v-if="error">{{ error }}</small>
     <small v-if="spec.description">{{ spec.description }}</small>
   </div>

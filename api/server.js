@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import Fastify from 'fastify'
 import assets from '@fastify/static'
 import { fileURLToPath } from 'node:url'
+import { MAX_WRITE_BYTES } from './limits.js'
 import { config } from './config.js'
 import { KongService, GatewayError } from './services/KongService.js'
 import { collections, credentials, schemas, identity, pluginName } from './entities.js'
@@ -34,8 +36,11 @@ function endpoint(parts, method) {
 
 export function buildServer(env = process.env, { transport, serveUI = true } = {}) {
   const { authenticate, nodes } = config(env)
-  const clients = nodes.map((node) => new KongService(node, transport))
-  const app = Fastify({ bodyLimit: 1024 * 1024 })
+  // A proxy can route by credential. Never reuse a previous process's write context
+  // or derive a public identifier from a secret.
+  const revision = randomUUID()
+  const clients = new Map(nodes.map((node) => [node.id, new KongService(node, transport)]))
+  const app = Fastify({ bodyLimit: MAX_WRITE_BYTES })
   app.addHook('onRequest', async (req, reply) => {
     reply.headers({
       'cache-control': 'no-store',
@@ -61,13 +66,22 @@ export function buildServer(env = process.env, { transport, serveUI = true } = {
   })
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof GatewayError)
-      return reply.code(err.status).send({ message: err.message, fields: err.fields })
+      return reply.code(err.status).send({ message: err.message, fields: err.fields, code: err.code })
     const code = err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500
-    reply.code(code).send({ message: code === 500 ? 'Unexpected server error' : 'Invalid request' })
+    reply.code(code).send({
+      message:
+        code === 500
+          ? 'Unexpected server error'
+          : code === 413
+            ? 'Request exceeds the 1 MiB limit'
+            : 'Invalid request',
+    })
   })
   app.get('/api/nodes', async (req) => ({
+    revision,
     user: req.user,
-    nodes: nodes.map(({ name, workspace, readOnly }, id) => ({
+    nodes: nodes.map(({ id, name, workspace, readOnly, auth }) => ({
+      auth,
       id,
       name,
       workspace,
@@ -78,14 +92,22 @@ export function buildServer(env = process.env, { transport, serveUI = true } = {
     method: ['GET', 'POST', 'PATCH', 'DELETE', 'PUT'],
     url: '/api/:node/*',
     async handler(req, reply) {
-      check(/^\d+$/.test(req.params.node))
-      const client = clients[req.params.node]
-      check(client)
+      const client = clients.get(req.params.node)
+      if (!client)
+        throw new GatewayError(
+          409,
+          'This connection has changed or is unavailable. Refresh and select a gateway.',
+        )
+      if (
+        (req.method !== 'GET' || req.headers['x-konga-revision'] !== undefined) &&
+        req.headers['x-konga-revision'] !== revision
+      )
+        throw new GatewayError(409, 'Gateway configuration changed. Refresh and verify the destination.')
       const parts = req.params['*'].split('/')
       const [root, kind, plugin] = parts
       const method = req.method
       if (method === 'GET') {
-        if (root === 'info' && parts.length === 1) return client.info()
+        if (root === 'info' && parts.length === 1) return client.info(req.query.refresh === '1')
         if (root === 'status' && parts.length === 1) return client.get('/status')
         if (root === 'schemas') {
           check(Object.hasOwn(schemas, kind))

@@ -1,20 +1,80 @@
+import { isCreation } from '../entities.js'
+
 // Konga's nodeInfo, nodeStatus, headers and listAllCb now share one per-node transport.
 export class GatewayError extends Error {
-  constructor(status, message, fields) {
+  constructor(status, message, fields, code) {
     super(message)
     this.status = status
     this.fields = fields
+    this.code = code
+  }
+}
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isText(value) {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function validPluginList(names) {
+  return names === undefined || (Array.isArray(names) && names.every(isText))
+}
+
+function validateInfo(info) {
+  if (!isText(info?.version) || !/^3\.\d+\.\d+(?:\.\d+)*(?:[-+][\w.+-]+)?$/.test(info.version))
+    throw new GatewayError(502, 'This console requires the Kong Gateway 3.x Admin API')
+  const { configuration, plugins, edition, hostname } = info
+  const available = plugins?.available_on_server
+  const enabled = plugins?.enabled_in_cluster
+  if (
+    !isText(configuration?.database) ||
+    ![configuration.role, configuration.router_flavor, edition, hostname].every(
+      (value) => value == null || isText(value),
+    ) ||
+    (plugins !== undefined && !isObject(plugins)) ||
+    !validPluginList(isObject(available) ? Object.keys(available) : available) ||
+    !validPluginList(enabled)
+  )
+    throw new GatewayError(502, 'Invalid Kong gateway metadata')
+}
+
+function validFields(fields) {
+  return (
+    Array.isArray(fields) &&
+    fields.every(
+      (entry) =>
+        isObject(entry) &&
+        Object.keys(entry).length > 0 &&
+        Object.entries(entry).every(([key, spec]) => isText(key) && isText(spec?.type)),
+    )
+  )
+}
+
+function validateSchema(endpoint, schema) {
+  if (!validFields(schema?.fields) || !schema.fields.length)
+    throw new GatewayError(502, 'Invalid Kong schema')
+  if (endpoint.startsWith('/schemas/plugins/')) {
+    const config = schema.fields.find((field) => field.config)?.config
+    if (config?.type !== 'record' || !validFields(config.fields))
+      throw new GatewayError(502, 'Invalid Kong plugin configuration schema')
   }
 }
 
 async function readBody(response) {
-  if (response.status === 204) return null
+  if (response.status === 204 || response.body === null) return null
   const chunks = []
   let size = 0
   for await (const chunk of response.body) {
     size += chunk.length
     if (size > 16 * 1024 * 1024)
-      throw new GatewayError(502, 'Kong response exceeds 16 MiB. Use a smaller page.')
+      throw new GatewayError(
+        502,
+        'Kong response exceeds 16 MiB. Use a smaller page.',
+        undefined,
+        'PAGE_TOO_LARGE',
+      )
     chunks.push(chunk)
   }
   if (!size && response.ok) return null
@@ -38,11 +98,19 @@ export class KongService {
     const global = endpoint === '/' || endpoint === '/status'
     const prefix = workspace && !global ? '/' + workspace : ''
     try {
-      const response = await this.transport(url + prefix + endpoint, {
+      const requestHeaders = this.node.sign
+        ? { ...headers, Authorization: 'Bearer ' + (await this.node.sign()) }
+        : headers
+      const destination =
+        endpoint === '/' && this.node.rootUrl ? this.node.rootUrl : url + prefix + endpoint
+      const response = await this.transport(destination, {
         method,
         redirect: 'error',
         signal: AbortSignal.timeout(12000),
-        headers: body === undefined ? headers : { ...headers, 'Content-Type': 'application/json' },
+        headers:
+          body === undefined
+            ? requestHeaders
+            : { ...requestHeaders, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       })
       const data = await readBody(response)
@@ -52,6 +120,8 @@ export class KongService {
           data?.message || 'Kong rejected this request',
           data?.fields,
         )
+      if (method === 'POST' && !isCreation(response.status, data, body?.id))
+        throw new GatewayError(502, 'Invalid Kong creation response')
       return { status: response.status, data }
     } catch (error) {
       if (error instanceof GatewayError) throw error
@@ -68,7 +138,11 @@ export class KongService {
     const cached = this.#cache.get(endpoint)
     if (cached?.until > Date.now()) return cached.value
     if (this.#pending.has(endpoint)) return this.#pending.get(endpoint)
-    const read = this.request(endpoint).then(({ data }) => data)
+    const read = this.request(endpoint).then(({ data }) => {
+      if (endpoint === '/') validateInfo(data)
+      if (endpoint.startsWith('/schemas/')) validateSchema(endpoint, data)
+      return data
+    })
     this.#pending.set(endpoint, read)
     try {
       const value = await read
@@ -83,11 +157,10 @@ export class KongService {
     }
   }
 
-  async info() {
+  async info(fresh = false) {
+    if (fresh) this.#cache.delete('/')
     const info = await this.get('/', 30000)
-    if (!/^3\.\d+\.\d+/.test(info?.version))
-      throw new GatewayError(502, 'This console requires the Kong Gateway 3.x Admin API')
-    const { database, role, router_flavor } = info.configuration ?? {}
+    const { database, role, router_flavor } = info.configuration
     const available = info.plugins?.available_on_server
     return {
       version: info.version,

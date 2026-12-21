@@ -5,29 +5,82 @@ export function fields(schema) {
 export function format(value, spec) {
   if (value == null) return ''
   if (spec.type === 'foreign') return value.id
-  if (simpleList(spec)) return value.join(', ')
+  if (simpleList(spec) && Array.isArray(value)) {
+    // Keep the shorthand only when splitting and trimming would be lossless.
+    if (
+      value.length &&
+      value.every(
+        (item) => typeof item === 'string' && item && item === item.trim() && !/[,\r\n]/.test(item),
+      ) &&
+      !value[0].startsWith('[')
+    )
+      return value.join(', ')
+    return JSON.stringify(value)
+  }
   return typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)
 }
 export function simpleList(spec) {
   return ['set', 'array'].includes(spec.type) && spec.elements?.type === 'string'
 }
+export function parseJSON(value) {
+  return JSON.parse(value, (_, item) => {
+    if (typeof item === 'number' && !Number.isFinite(item)) throw new Error('Number out of range')
+    return item
+  })
+}
 export function parse(value, spec) {
   if (value === '') return null
   if (spec.type === 'foreign') return { id: value.trim() }
-  if (simpleList(spec))
+  if (simpleList(spec)) {
+    if (value.trimStart().startsWith('[')) {
+      const items = parseJSON(value)
+      if (!Array.isArray(items) || !items.every((item) => typeof item === 'string'))
+        throw new Error('Expected a JSON array of strings')
+      return items
+    }
     return value
       .split(',')
       .map((x) => x.trim())
       .filter(Boolean)
-  if (['record', 'array', 'map', 'set', 'boolean', 'integer', 'number'].includes(spec.type))
-    return JSON.parse(value)
+  }
+  if (['integer', 'number'].includes(spec.type)) {
+    const number = Number(value)
+    if (
+      !/^-?(?:\d+|\d*\.\d+)(?:[eE][+-]?\d+)?$/.test(value) ||
+      !Number.isFinite(number) ||
+      (spec.type === 'integer' && !Number.isInteger(number))
+    )
+      throw new Error('Invalid ' + spec.type)
+    return number
+  }
+  if (['record', 'array', 'map', 'set', 'boolean'].includes(spec.type)) return parseJSON(value)
   return value
 }
-export function delta(row, updated) {
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+// Omission leaves a setting alone. Arrays, explicit null and empty objects are values.
+function configDelta(before, after) {
+  if (!isRecord(before) || !isRecord(after) || !Object.keys(after).length)
+    return JSON.stringify(before) === JSON.stringify(after) ? undefined : after
+  const changes = Object.fromEntries(
+    Object.entries(after)
+      .map(([key, value]) => [key, configDelta(before[key], value)])
+      .filter(([, value]) => value !== undefined),
+  )
+  return Object.keys(changes).length ? changes : undefined
+}
+
+export function delta(row, updated, plugin = true) {
   const result = {}
   for (const [key, value] of Object.entries(updated)) {
     if (generated.includes(key)) continue
-    if (!row || JSON.stringify(row[key]) !== JSON.stringify(value)) result[key] = value
+    if (row && plugin && key === 'config') {
+      const changes = configDelta(row.config, value)
+      if (changes !== undefined) result.config = changes
+    } else if (!row || JSON.stringify(row[key]) !== JSON.stringify(value)) result[key] = value
   }
   return result
 }

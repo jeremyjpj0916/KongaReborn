@@ -24,3 +24,18 @@ export const credentials = {
 export const schemas = { ...collections, ...credentials, targets: 'targets' }
 export const identity = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 export const pluginName = /^[a-z0-9][a-z0-9._-]{0,127}$/i
+
+// Both the console and the browser must be able to confirm which entity was created.
+export function isCreation(status, data, requestedId) {
+  return (
+    status === 201 &&
+    data !== null &&
+    typeof data === 'object' &&
+    !Array.isArray(data) &&
+    !['message', 'error', 'errors', 'fields', 'code'].some((key) => Object.hasOwn(data, key)) &&
+    typeof data.id === 'string' &&
+    identity.test(data.id) &&
+    (requestedId === undefined ||
+      (typeof requestedId === 'string' && requestedId.toLowerCase() === data.id.toLowerCase()))
+  )
+}

@@ -100,10 +100,13 @@ onUnmounted(() => {
               ['Database', info.database === 'off' ? 'DB-less' : info.database],
               ['Router', info.router_flavor],
               ['Workspace', node.workspace || 'Default'],
+              ['Admin API auth', node.auth],
             ]"
             :key="label"
             ><dt>{{ label }}</dt>
-            <dd>{{ value?.replaceAll('_', ' ') || '—' }}</dd></template
+            <dd :class="{ 'auth-label': label === 'Admin API auth' }">
+              {{ value?.replaceAll('_', ' ') || '—' }}
+            </dd></template
           >
           <template v-if="status?.database?.reachable !== undefined"
             ><dt><Database /> Database status</dt>

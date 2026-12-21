@@ -957,3 +957,16 @@ input::file-selector-button {
   padding: 5px 8px;
   cursor: pointer;
 }
+
+.close-drawer {
+  align-self: flex-end;
+  margin: 10px 0 -10px;
+  z-index: 1;
+}
+aside .close-drawer:hover:not(:disabled) {
+  background: #223352;
+  color: #fff;
+}
+.auth-label {
+  text-transform: none;
+}
