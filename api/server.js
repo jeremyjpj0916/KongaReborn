@@ -1,11 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import Fastify from 'fastify'
 import assets from '@fastify/static'
+import { join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MAX_WRITE_BYTES } from './limits.js'
 import { config } from './config.js'
+import { loginLimiter } from './logins.js'
 import { KongService, GatewayError } from './services/KongService.js'
 import { collections, credentials, schemas, identity, pluginName } from './entities.js'
+
+const dist = fileURLToPath(new URL('../dist/', import.meta.url))
+const hashedAssets = join(dist, 'assets') + sep
 
 function check(condition) {
   if (!condition) throw new GatewayError(400, 'Invalid Kong path or parameters')
@@ -34,27 +39,50 @@ function endpoint(parts, method) {
   return '/' + parts.join('/')
 }
 
+// Without this setting, every client behind a reverse proxy shares one address.
+function trustProxy(value) {
+  if (!value?.trim()) return false
+  return value.split(',').map((address) => address.trim())
+}
+
 export function buildServer(env = process.env, { transport, serveUI = true } = {}) {
   const { authenticate, nodes } = config(env)
   // A proxy can route by credential. Never reuse a previous process's write context
   // or derive a public identifier from a secret.
   const revision = randomUUID()
   const clients = new Map(nodes.map((node) => [node.id, new KongService(node, transport)]))
-  const app = Fastify({ bodyLimit: MAX_WRITE_BYTES })
+  const logins = loginLimiter()
+  const app = Fastify({
+    bodyLimit: MAX_WRITE_BYTES,
+    // HEAD skips the write checks, so never let it reach the gateway handler.
+    exposeHeadRoutes: false,
+    trustProxy: trustProxy(env.KONGA_TRUST_PROXY),
+  })
   app.addHook('onRequest', async (req, reply) => {
     reply.headers({
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
+      'cross-origin-resource-policy': 'same-origin',
       'content-security-policy':
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     })
-    const user = authenticate(req.headers.authorization)
-    if (!user)
+    const { authorization } = req.headers
+    const wait = authorization ? logins.wait(req.ip) : 0
+    if (wait)
+      return reply
+        .code(429)
+        .header('retry-after', wait)
+        .send({ message: 'Too many failed sign-in attempts. Try again in ' + wait + ' seconds.' })
+    const user = authenticate(authorization)
+    if (!user) {
+      // Browsers probe without credentials before prompting. That is not a guess.
+      if (authorization) logins.fail(req.ip)
       return reply
         .code(401)
         .header('www-authenticate', 'Basic realm="Konga Reborn", charset="UTF-8"')
         .send({ message: 'Sign in required' })
+    }
     req.user = user
     if (
       !['GET', 'HEAD'].includes(req.method) &&
@@ -68,6 +96,7 @@ export function buildServer(env = process.env, { transport, serveUI = true } = {
     if (err instanceof GatewayError)
       return reply.code(err.status).send({ message: err.message, fields: err.fields, code: err.code })
     const code = err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500
+    if (code === 500) console.error(err)
     reply.code(code).send({
       message:
         code === 500
@@ -135,8 +164,14 @@ export function buildServer(env = process.env, { transport, serveUI = true } = {
   })
   if (serveUI)
     app.register(assets, {
-      root: fileURLToPath(new URL('../dist/', import.meta.url)),
+      root: dist,
       cacheControl: false,
+      // Vite puts a content hash in these names, so a new build never reuses one.
+      setHeaders(reply, path) {
+        if (path.startsWith(hashedAssets))
+          reply.header('cache-control', 'private, max-age=31536000, immutable')
+        else if (!path.endsWith('.html')) reply.header('cache-control', 'private, no-cache')
+      },
     })
   return app
 }

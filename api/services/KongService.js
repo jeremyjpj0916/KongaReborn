@@ -123,7 +123,7 @@ export class KongService {
       if (!response.ok)
         throw new GatewayError(
           response.status,
-          data?.message || 'Kong rejected this request',
+          isText(data?.message) ? data.message : 'Kong rejected this request',
           data?.fields,
         )
       if (method === 'POST' && !isCreation(response.status, data, body?.id))

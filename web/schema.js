@@ -24,6 +24,11 @@ export function unsupportedFields(schema) {
   return result
 }
 
+export function choices(spec) {
+  return Array.isArray(spec.one_of) ? spec.one_of : spec.type === 'boolean' ? [true, false] : null
+}
+const showsDefault = (spec) => spec.default != null && (spec.required || choices(spec))
+
 let sequence = 0
 export function item(spec, value, key = '') {
   return { uid: ++sequence, key, node: draft(spec.type === 'map' ? spec.values : spec.elements, value) }
@@ -110,6 +115,8 @@ export function read(node, path = '') {
     return JSON.stringify(result) === JSON.stringify(original) ? original : result
   }
   if (node.text === node.initial) return original
+  // An emptied control shows the default. Kong would store or reject a null instead.
+  if (kind === 'scalar' && node.text === '' && showsDefault(spec)) return spec.default
   try {
     if (kind === 'json') return node.text.trim() ? parseJSON(node.text) : null
     if (spec.one_of && node.text !== '') {

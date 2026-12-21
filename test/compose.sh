@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 # Ignore local settings and use a separate network, image and loopback port per run.
 project="kr-smoke-$$-$RANDOM"
 KONGA_PASSWORD=$(node -p 'crypto.randomUUID()')
-export KONGA_PASSWORD KONG_ADMIN_TOKEN='' KONG_WORKSPACE=''
+export KONGA_PASSWORD KONGA_TRUST_PROXY='' KONG_ADMIN_TOKEN='' KONG_WORKSPACE=''
 unset KONG_ADMIN_AUTH_TYPE KONG_ADMIN_API_KEY KONG_ADMIN_USERNAME KONG_ADMIN_PASSWORD
 unset KONG_ADMIN_JWT_KEY KONG_ADMIN_JWT_ALGORITHM KONG_ADMIN_JWT_SECRET KONG_ADMIN_JWT_SECRET_FILE KONG_ADMIN_AUTHORIZATION
 export KONG_ADMIN_URL=http://west:8001
@@ -42,6 +42,7 @@ assert.equal(challenge.status, 401)
 assert.match(challenge.headers.get('www-authenticate'), /^Basic /i)
 const root = await get('/')
 assert.match(root.headers.get('content-type'), /^text\/html/)
+assert.equal(root.headers.get('cache-control'), 'no-store')
 const html = await root.text()
 assert.ok(html.includes('id="app"'), 'Missing application root')
 const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+\.(js|css))"/g)]
@@ -51,6 +52,7 @@ for (const extension of ['js', 'css']) {
 for (const [, path, type] of assets) {
   const asset = await get(path)
   assert.match(asset.headers.get('content-type'), type === 'js' ? /javascript/ : /^text\/css/)
+  assert.match(asset.headers.get('cache-control'), /^private, .*immutable$/)
   assert.ok((await asset.text()).trim(), 'Empty asset ' + path)
 }
 
