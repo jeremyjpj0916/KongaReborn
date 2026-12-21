@@ -10,7 +10,11 @@ A self-hosted administration console for **Kong Gateway 3.x**. This beta moderni
 
 Use the sun or moon button in the header to switch between the dark and [light theme](docs/overview-light.png). The console remembers your choice in this browser. [Download the gorilla artwork](docs/brand/gorilla.png).
 
-## Run locally
+## Build from source
+
+Follow the [step-by-step source build guide](docs/build.md) for prerequisites, environment settings, Node and Docker builds, startup checks and the local Kong test suite. For published builds, see [GitHub Packages, container images and release instructions](docs/releases.md).
+
+### Node quick start
 
 Use Node.js 24 or 26, npm, and an accessible Kong Admin API. The default URL is `http://127.0.0.1:8001`.
 

@@ -1,11 +1,28 @@
 {
-  "name": "konga-reborn",
+  "name": "@jeremyjpj0916/konga-reborn",
   "version": "1.0.0-beta.1",
   "description": "Konga administration console for Kong Gateway 3.x",
   "type": "module",
-  "private": true,
+  "bin": {
+    "konga-reborn": "app.js"
+  },
+  "files": [
+    "app.js",
+    "api/",
+    "dist/",
+    "docs/admin-auth.md",
+    "docs/build.md",
+    "docs/releases.md",
+    "docs/migration.md"
+  ],
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
   "license": "MIT",
-  "repository": "github:jeremyjpj0916/KongaReborn",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jeremyjpj0916/KongaReborn.git"
+  },
   "engines": {
     "node": ">=24"
   },
@@ -13,8 +30,8 @@
     "build": "vite build",
     "start": "node --env-file-if-exists=.env app.js",
     "test": "node --test test/*.test.js",
-    "format": "prettier --write api web test app.js index.html",
-    "check": "prettier --check api web test app.js index.html",
+    "format": "prettier --write api web test scripts app.js index.html",
+    "check": "prettier --check api web test scripts app.js index.html",
     "test:gateway": "bash test/gateway.sh",
     "test:ui": "playwright test"
   },

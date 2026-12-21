@@ -86,3 +86,8 @@ probe east
 
 compose stop east
 probe unavailable
+
+# Keep the exact smoke-tested image for the release job when requested.
+if [[ -n ${1:-} ]]; then
+  docker image tag "$(compose images -q console)" "$1"
+fi

@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { buildServer } from './api/server.js'
 const app = buildServer()
 const address = await app.listen({
