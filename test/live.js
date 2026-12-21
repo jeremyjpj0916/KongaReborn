@@ -29,8 +29,9 @@ async function request(url, method = 'GET', payload, status = 200) {
 }
 
 try {
-  const { nodes } = await request('/api/nodes')
+  const { nodes, revision } = await request('/api/nodes')
   assert.equal(nodes.length, 1)
+  headers['x-konga-revision'] = revision
   const node = nodes[0]
   assert.ok(typeof node.id === 'string' && node.id.length > 0)
   const call = (path, ...args) => request(`/api/${encodeURIComponent(node.id)}/${path}`, ...args)
@@ -87,7 +88,14 @@ async function checkHealth(call, upstream, target) {
     const deadline = Date.now() + 10000
     let health
     do {
-      const row = await onlyRow(call, `upstreams/${upstream}/health`, target)
+      const { data } = await call(`upstreams/${upstream}/health`)
+      if (!data.length) {
+        await delay(100)
+        continue
+      }
+      assert.equal(data.length, 1)
+      const [row] = data
+      assert.equal(row.id, target)
       assert.equal(row.target, '192.0.2.1:8000')
       health = row.health
       if (health === expected) return

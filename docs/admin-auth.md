@@ -2,7 +2,7 @@
 
 Konga Reborn authenticates two separate connections. The browser signs into the console with `KONGA_PASSWORD` or `KONGA_USERS`. The Node server uses the selected gateway’s own credentials for every Admin API request, including discovery, schemas, snapshots and writes. The Overview page shows the configured authentication method. It never needs the upstream username, password, token, API key or signing key in the browser.
 
-Configure the URL of the Admin API or the protected reverse proxy or loopback route that serves it. Ensure this URL exposes the root endpoint, `/status`, the schema routes and the entity routes. Use HTTPS outside a private local setup. Keep the settings and any mounted credentials out of version control.
+Configure the URL of the Admin API or the protected reverse proxy or loopback route that serves it. For a proxy prefix, specify the exact discovery URL, including a trailing slash only if required. Redirects are disabled. Ensure this URL exposes the root endpoint, `/status`, the schema routes and the entity routes. Use HTTPS outside a private local setup. Keep the settings and any mounted credentials out of version control.
 
 ## One connection
 

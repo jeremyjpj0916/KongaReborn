@@ -101,7 +101,9 @@ export class KongService {
       const requestHeaders = this.node.sign
         ? { ...headers, Authorization: 'Bearer ' + (await this.node.sign()) }
         : headers
-      const response = await this.transport(url + prefix + endpoint, {
+      const destination =
+        endpoint === '/' && this.node.rootUrl ? this.node.rootUrl : url + prefix + endpoint
+      const response = await this.transport(destination, {
         method,
         redirect: 'error',
         signal: AbortSignal.timeout(12000),

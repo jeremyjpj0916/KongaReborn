@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, shallowRef } from 'vue'
+import { parseJSON } from './form.js'
 import { snapshot, plan, restore } from '../api/services/SnapshotsService.js'
 import { Download, Upload } from '@lucide/vue'
 const props = defineProps(['node', 'info', 'api', 'locked', 'path'])
@@ -11,6 +12,7 @@ const destination = computed(() => {
 const busy = ref(false),
   message = ref(''),
   error = ref(''),
+  source = ref(''),
   actions = shallowRef([]),
   fileInput = ref(null)
 async function run(status, fn) {
@@ -51,13 +53,18 @@ function select(event) {
       const text = await file.text()
       let data
       try {
-        data = JSON.parse(text)
-      } catch {
-        throw new Error('Choose a valid JSON snapshot.')
+        data = parseJSON(text)
+      } catch (e) {
+        throw new Error(e instanceof SyntaxError ? 'Choose a valid JSON snapshot.' : e.message)
       }
       actions.value = plan(data)
-      const source = typeof data.kong_node_name === 'string' ? data.kong_node_name : file.name
-      message.value = actions.value.length + ' entries from ' + source
+      const origin = typeof data.kong_node_name === 'string' ? data.kong_node_name : file.name
+      source.value =
+        origin +
+        (typeof data.kong_workspace === 'string'
+          ? ' / ' + (data.kong_workspace || 'Default workspace')
+          : '')
+      message.value = actions.value.length + ' entries from ' + source.value
     })
 }
 function importFile() {
@@ -66,7 +73,17 @@ function importFile() {
   if (busy.value || props.locked || !total) return
   const target = destination.value
   const api = props.api
-  if (!window.confirm('Create ' + total + ' entries on ' + target + '? There is no automatic rollback.'))
+  if (
+    !window.confirm(
+      'Create ' +
+        total +
+        ' entries from ' +
+        source.value +
+        ' on ' +
+        target +
+        '? There is no automatic rollback.',
+    )
+  )
     return
   const progress = (n) => 'Created ' + n + ' of ' + total + ' on ' + target + '.'
   run(progress(0), async () => {

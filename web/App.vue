@@ -68,12 +68,17 @@ async function showDrawer() {
 const nodeId = ref(new URL(location.href).searchParams.get('node'))
 const hash = ref(location.hash.slice(1) || 'overview')
 const operation = ref(false)
+const revision = ref()
+let position = history.state?.position ?? 0
+history.replaceState({ position }, '', location.href)
 function selectGateway(event) {
   if (operation.value || busy.value) return
   const url = new URL(location.href)
   url.searchParams.set('node', event.target.value)
   url.hash = 'overview'
-  location.assign(url)
+  // Commit the selection and clear the previous view in the same render.
+  history.pushState({ position: ++position }, '', url)
+  applyLocation()
 }
 function beforeUnload(event) {
   event.preventDefault()
@@ -87,13 +92,26 @@ function setOperation(active) {
 function guardNavigation(event) {
   if (operation.value && event.target.closest('a[href]')) event.preventDefault()
 }
-function onHashChange() {
-  if (operation.value) {
-    history.replaceState(null, '', '#' + hash.value)
-    return
-  }
+function applyLocation() {
+  const next = new URL(location.href).searchParams.get('node')
   hash.value = location.hash.slice(1) || 'overview'
   closeDrawer()
+  if (nodeId.value !== next) {
+    nodeId.value = next
+    load()
+  }
+}
+function onNavigation() {
+  // New fragment links have no state. Keep an index so we can undo a history
+  // traversal during a write without overwriting the previous page.
+  const next = history.state?.position ?? position + 1
+  if (operation.value) {
+    if (next !== position) history.go(position - next)
+    return
+  }
+  position = next
+  if (!history.state) history.replaceState({ position }, '', location.href)
+  applyLocation()
 }
 const root = computed(() =>
   Object.hasOwn(pages, hash.value.split('/')[0]) ? hash.value.split('/')[0] : 'overview',
@@ -106,60 +124,81 @@ const title = computed(() =>
     : page.value.title,
 )
 const node = computed(() => nodes.value.find((n) => n.id === nodeId.value))
-const api = computed(() => gateway(nodeId.value))
+const api = computed(() => gateway(nodeId.value, revision.value))
+// The snapshot component owns its lock for the entire batch. Single entity
+// writes also need to guard the outer Refresh button and history navigation.
+async function entityRequest(path, method = 'GET', body) {
+  if (method === 'GET') return api.value(path)
+  if (operation.value) throw new Error('Another write is in progress.')
+  setOperation(true)
+  try {
+    return await api.value(path, method, body)
+  } finally {
+    setOperation(false)
+  }
+}
 const locked = computed(() => node.value?.readOnly || info.value?.readOnly)
 let generation = 0
 async function load(force = false) {
-  if (busy.value || operation.value) return
+  if (operation.value) return
   busy.value = true
-  generation++
+  const request = ++generation
   metadataError.value = ''
   error.value = ''
   info.value = null
   try {
     const result = await gateway()()
+    if (request !== generation) return
+    revision.value = result.revision
     nodes.value = result.nodes
     user.value = result.user
     if (nodeId.value === null && nodes.value.length === 1) {
       nodeId.value = nodes.value[0].id
       const url = new URL(location.href)
       url.searchParams.set('node', nodeId.value)
-      history.replaceState(null, '', url)
+      history.replaceState({ position }, '', url)
     }
     if (!node.value) {
       if (nodeId.value !== null)
         error.value = 'This connection has changed or is unavailable. Select a gateway to continue.'
       return
     }
-    info.value = await api.value(force ? 'info?refresh=1' : 'info')
+    const data = await api.value(force ? 'info?refresh=1' : 'info')
+    if (request === generation) info.value = data
   } catch (e) {
-    error.value = e.message
+    if (request === generation) error.value = e.message
   } finally {
-    busy.value = false
+    if (request === generation) busy.value = false
   }
 }
 const metadataError = ref('')
+let overviewRequest = 0
 let refreshing = false
 async function refreshOverview() {
   if (busy.value || refreshing || document.hidden || root.value !== 'overview' || !info.value) return
-  const request = generation
+  const request = ++overviewRequest
+  const current = generation
   refreshing = true
   try {
     const data = await api.value('info')
-    if (request === generation) {
+    if (request === overviewRequest && current === generation) {
       info.value = data
       metadataError.value = ''
     }
   } catch (e) {
-    if (request === generation) metadataError.value = e.message
+    if (request === overviewRequest && current === generation) metadataError.value = e.message
   } finally {
-    refreshing = false
+    if (request === overviewRequest) refreshing = false
   }
 }
-watch(root, refreshOverview)
+watch(root, () => {
+  overviewRequest++
+  refreshing = false
+  refreshOverview()
+})
 let timer
 onMounted(() => {
-  window.addEventListener('hashchange', onHashChange)
+  window.addEventListener('popstate', onNavigation)
   mobile.addEventListener('change', closeDrawer)
   document.addEventListener('visibilitychange', refreshOverview)
   timer = setInterval(refreshOverview, 30000)
@@ -167,7 +206,7 @@ onMounted(() => {
 })
 onUnmounted(() => {
   clearInterval(timer)
-  window.removeEventListener('hashchange', onHashChange)
+  window.removeEventListener('popstate', onNavigation)
   window.removeEventListener('beforeunload', beforeUnload)
   mobile.removeEventListener('change', closeDrawer)
   document.removeEventListener('visibilitychange', refreshOverview)
@@ -271,7 +310,7 @@ onUnmounted(() => {
           :is="root === 'overview' ? Dashboard : root === 'snapshots' ? Snapshots : Entities"
           :key="nodeId + '-' + hash"
           @operation="setOperation"
-          :api="api"
+          :api="root === 'snapshots' || root === 'overview' ? api : entityRequest"
           :info="info"
           :node="node"
           :locked="locked"

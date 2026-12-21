@@ -11,7 +11,7 @@ function requestError(message, write, status, code) {
   return error
 }
 
-export function gateway(id) {
+export function gateway(id, revision) {
   return async (path, method = 'GET', body) => {
     const url = id === undefined ? '/api/nodes' : '/api/' + encodeURIComponent(id) + '/' + path
     const write = method !== 'GET'
@@ -35,6 +35,7 @@ export function gateway(id) {
         signal: controller.signal,
         headers: {
           'x-konga-request': '1',
+          ...(revision ? { 'x-konga-revision': revision } : {}),
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         body: payload,

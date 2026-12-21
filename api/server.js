@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import Fastify from 'fastify'
 import assets from '@fastify/static'
 import { fileURLToPath } from 'node:url'
@@ -35,6 +36,9 @@ function endpoint(parts, method) {
 
 export function buildServer(env = process.env, { transport, serveUI = true } = {}) {
   const { authenticate, nodes } = config(env)
+  // A proxy can route by credential. Never reuse a previous process's write context
+  // or derive a public identifier from a secret.
+  const revision = randomUUID()
   const clients = new Map(nodes.map((node) => [node.id, new KongService(node, transport)]))
   const app = Fastify({ bodyLimit: MAX_WRITE_BYTES })
   app.addHook('onRequest', async (req, reply) => {
@@ -74,6 +78,7 @@ export function buildServer(env = process.env, { transport, serveUI = true } = {
     })
   })
   app.get('/api/nodes', async (req) => ({
+    revision,
     user: req.user,
     nodes: nodes.map(({ id, name, workspace, readOnly, auth }) => ({
       auth,
@@ -93,6 +98,11 @@ export function buildServer(env = process.env, { transport, serveUI = true } = {
           409,
           'This connection has changed or is unavailable. Refresh and select a gateway.',
         )
+      if (
+        (req.method !== 'GET' || req.headers['x-konga-revision'] !== undefined) &&
+        req.headers['x-konga-revision'] !== revision
+      )
+        throw new GatewayError(409, 'Gateway configuration changed. Refresh and verify the destination.')
       const parts = req.params['*'].split('/')
       const [root, kind, plugin] = parts
       const method = req.method

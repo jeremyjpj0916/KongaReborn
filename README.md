@@ -60,12 +60,13 @@ The server uses HTTP Basic authentication. For network access, terminate HTTPS a
 | `KONGA_PASSWORD` | Password for the default admin account |
 | `KONGA_USERS` | Optional JSON array of accounts replacing the default admin. Each has `username`, `password` and optional boolean `readOnly` |
 | `KONG_ADMIN_URL` | Gateway Admin API URL, including any reverse proxy prefix |
+| `KONG_ADMIN_AUTH_TYPE` | `default`, `key_auth`, `basic_auth` or `jwt`. See [credentials for each type](docs/admin-auth.md) |
 | `KONG_ADMIN_TOKEN` | Optional server-side `Kong-Admin-Token` header |
 | `KONG_WORKSPACE` | Optional workspace name or UUID for entity and schema requests |
 | `KONGA_NODES` | JSON array replacing the single-gateway settings |
 | `HOST`, `PORT` | Defaults to `127.0.0.1` and `1337` outside Docker |
 
-When several gateways are configured, choose one before browsing. Links retain the selected gateway via a stable identifier based on its name, URL and workspace. Reordering connections preserves the selection. Renaming, removing or retargeting one invalidates its old links and requests. Give each connection a distinct name and workspace combination. Bookmark new links after upgrading from the original numeric IDs.
+When several gateways are configured, choose one before browsing. Links retain the selected gateway via a stable identifier based on its name, URL and workspace. Reordering connections preserves the selection. Renaming, removing or retargeting one invalidates its old links and requests. Every server start also issues a new configuration revision. Old tabs must refresh before writing again, even after a credential-only change. Use session affinity when running multiple instances. Give each connection a distinct name and workspace combination. Bookmark new links after upgrading from the original numeric IDs.
 
 For example, set the following in the Node application's `.env` file. The Compose example passes the single-node variables only. To use JSON settings with Docker, pass them to the container explicitly.
 
@@ -92,7 +93,7 @@ npx playwright install chromium --only-shell
 npm run test:gateway
 ```
 
-The last command requires Bash, curl and Docker. It bootstraps disposable gateways, runs the browser test on PostgreSQL-backed OSS and removes its containers. To test one DB-less release, run `npm run test:gateway -- kong/kong-gateway:3.16.0.5`. Rebuild after changing the UI. CI also builds the runtime image and checks Node 24 and 26.
+The last command requires Bash, curl, OpenSSL and Docker. It bootstraps disposable gateways, runs the browser test on PostgreSQL-backed OSS and removes its containers. To test one DB-less release, run `npm run test:gateway -- kong/kong-gateway:3.16.0.5`. Rebuild after changing the UI. CI also checks Node 24 and 26. Run `bash test/compose.sh` with Docker Compose to exercise the runtime image, authenticated assets, gateway changes and connection errors.
 
 ## Credits
 

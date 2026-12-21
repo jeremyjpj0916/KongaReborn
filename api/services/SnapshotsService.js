@@ -83,6 +83,7 @@ export async function snapshot(api, node, version) {
     format: 'konga-reborn/1',
     created_at: new Date().toISOString(),
     kong_node_name: node.name,
+    kong_workspace: node.workspace || '',
     kong_version: version,
     data,
   }

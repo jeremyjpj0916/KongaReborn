@@ -6,7 +6,7 @@ const service = () => ({ id: crypto.randomUUID(), host: 'example.org' })
 function upload(page, services) {
   const data = Object.fromEntries(Object.keys(collections).map((key) => [key, []]))
   data.services = services
-  const file = { format: 'konga-reborn/1', kong_node_name: 'Source', data }
+  const file = { format: 'konga-reborn/1', kong_node_name: 'Source', kong_workspace: 'west', data }
   return page.getByLabel('Snapshot file').setInputFiles({
     name: 'snapshot.json',
     mimeType: 'application/json',
@@ -80,9 +80,10 @@ test('import retains the workspace and confirmed progress through a failed secon
     })
     try {
       await upload(page, services)
-      await expect(status).toHaveText('3 entries from Source')
+      await expect(status).toHaveText('3 entries from Source / west')
       await start.click()
       await expect.poll(() => writes.length).toBe(2)
+      expect(confirmation[0]).toContain('Source / west')
       expect(confirmation[0]).toContain('East / east')
       await expect(status).toContainText('Created 1 of 3 on East / east')
       await expect(refresh).toBeDisabled()
@@ -138,4 +139,28 @@ test('invalid export is rejected before download and a corrected export succeeds
     await expect(page.locator('.snapshots [role="status"]')).toHaveText('Exported 1 entries')
     expect(downloads).toHaveLength(1)
   })
+})
+
+test('overflowing numbers in a snapshot block import before any write', async ({ browser }) => {
+  let writes = 0
+  await withSnapshots(
+    browser,
+    (_path, options) => {
+      if (options.method !== 'GET') writes++
+      return Response.json({ data: [] })
+    },
+    async (page) => {
+      const data = Object.fromEntries(Object.keys(collections).map((key) => [key, []]))
+      data.services = [service(), { ...service(), port: 'overflow' }]
+      const text = JSON.stringify({ format: 'konga-reborn/1', data }).replace('"overflow"', '1e999')
+      await page.getByLabel('Snapshot file').setInputFiles({
+        name: 'overflow.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(text),
+      })
+      await expect(page.getByRole('alert')).toContainText('Number out of range')
+      await expect(page.getByRole('button', { name: 'Import into East' })).toBeDisabled()
+      expect(writes).toBe(0)
+    },
+  )
 })

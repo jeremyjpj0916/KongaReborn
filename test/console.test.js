@@ -135,6 +135,8 @@ test('preserve Kong field errors and successful empty deletes', async (t) => {
     if (method === 'DELETE') return new Response(null, { status: 204 })
     return Response.json({ message: 'validation failed', fields: { host: 'required' } }, { status: 400 })
   })
+  const { revision } = (await app.inject({ url: '/api/nodes', headers: auth })).json()
+  const headers = { ...auth, 'x-konga-request': '1', 'x-konga-revision': revision }
   const response = await app.inject({
     url: (await nodePath(app)) + 'services',
     method: 'POST',
@@ -215,13 +217,31 @@ test('stale tabs never resolve reordered or retargeted destinations by position'
       { ...env, KONGA_NODES: JSON.stringify(nodes) },
     )
   }
-  const url = (await nodePath(start([a, b]))) + 'services'
-  const write = (app, path = url) =>
-    app.inject({ url: path, headers, method: 'POST', payload: { host: 'example.org' } })
-  assert.equal((await write(start([b, a]))).statusCode, 201)
-  assert.equal((await write(start([b]))).statusCode, 409)
-  assert.equal((await write(start([{ ...a, workspace: 'prod' }]))).statusCode, 409)
-  assert.equal((await write(start([{ ...a, kong_admin_url: b.kong_admin_url }]))).statusCode, 409)
-  assert.equal((await write(start([b, a]), '/api/0/services')).statusCode, 409)
+  const first = start([a, b])
+  const url = (await nodePath(first)) + 'services'
+  const revisionOf = async (app) => (await app.inject({ url: '/api/nodes', headers })).json().revision
+  const revision = await revisionOf(first)
+  const write = (app, path = url, version = revision) =>
+    app.inject({
+      url: path,
+      headers: { ...headers, 'x-konga-revision': version },
+      method: 'POST',
+      payload: { host: 'example.org' },
+    })
+  const reordered = start([b, a])
+  assert.equal((await write(reordered)).statusCode, 409)
+  assert.equal((await write(reordered, url, await revisionOf(reordered))).statusCode, 201)
+  for (const nodes of [
+    [b],
+    [{ ...a, workspace: 'prod' }],
+    [{ ...a, kong_admin_url: b.kong_admin_url }],
+  ]) {
+    const changed = start(nodes)
+    assert.equal((await write(changed, url, await revisionOf(changed))).statusCode, 409)
+  }
+  const proxy = start([{ ...a, kong_api_key: crypto.randomUUID() }])
+  const rotated = start([{ ...a, kong_api_key: crypto.randomUUID() }])
+  assert.equal((await write(rotated, url, await revisionOf(proxy))).statusCode, 409)
+  assert.equal((await write(first, '/api/0/services')).statusCode, 409)
   assert.deepEqual(writes, ['https://a.example.org/dev/services'])
 })

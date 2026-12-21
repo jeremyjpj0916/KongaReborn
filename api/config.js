@@ -74,11 +74,12 @@ export function config(env) {
     const label = JSON.stringify([name.trim(), workspace])
     if (labels.has(label)) throw new Error('Give every Kong connection a distinct name and workspace')
     labels.add(label)
-    const url = base.href.replace(/\/+$/, '')
+    const rootUrl = base.href
+    const url = rootUrl.replace(/\/+$/, '')
     // Indexes change on reorder. Bind the public ID to the exact non-secret destination
     // so an old tab cannot silently follow a retargeted connection after restart.
-    const id = digest(JSON.stringify([name, url, workspace])).toString('hex')
-    return { id, name, url, workspace, readOnly, ...adminAuth(node) }
+    const id = digest(JSON.stringify([name, rootUrl, workspace])).toString('hex')
+    return { id, name, url, rootUrl, workspace, readOnly, ...adminAuth(node) }
   })
   return {
     nodes,
