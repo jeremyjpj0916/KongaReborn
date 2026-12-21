@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# Dedicated, disposable databases and gateways. Never run mutation tests against a supplied URL.
+name="kr-test-$$"
+network="$name-network"
+cleanup() {
+  docker rm -f "$name" "$name-db" "$name-init" >/dev/null 2>&1 || true
+  docker network rm "$network" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+common=(-e KONG_ADMIN_LISTEN=0.0.0.0:8001 -e KONG_NGINX_WORKER_PROCESSES=1 -e KONG_ANONYMOUS_REPORTS=off)
+run_gateway() {
+  local image="$1" mode="$2" url
+  echo "Testing $image ($mode)"
+  if [ "$mode" = postgres ]; then
+    docker network create "$network" >/dev/null
+    docker run -d --name "$name-db" --network "$network" -e POSTGRES_USER=kong -e POSTGRES_PASSWORD=disposable postgres:16-alpine >/dev/null
+    for _ in {1..60}; do
+      if docker exec "$name-db" pg_isready -h 127.0.0.1 -U kong >/dev/null; then break; fi
+      sleep 1
+    done
+    db=(--network "$network" -e KONG_DATABASE=postgres -e KONG_PG_HOST="$name-db" -e KONG_PG_PASSWORD=disposable)
+    docker run --rm --name "$name-init" "${db[@]}" -e KONG_ANONYMOUS_REPORTS=off "$image" kong migrations bootstrap >/dev/null
+    docker create --name "$name" -p 127.0.0.1::8001 "${common[@]}" "${db[@]}" "$image" >/dev/null
+  else
+    docker create --name "$name" -p 127.0.0.1::8001 "${common[@]}" -e KONG_DATABASE=off -e KONG_DECLARATIVE_CONFIG=/tmp/gateway.yml "$image" >/dev/null
+    docker cp test/fixture.yml "$name:/tmp/gateway.yml"
+  fi
+  docker start "$name" >/dev/null
+  url="http://$(docker port "$name" 8001 | head -1)"
+  for _ in {1..60}; do
+    if curl -sf "$url/status" >/dev/null; then
+      node test/live.js "$url" "$mode"
+      if [ "$mode" = postgres ]; then DISPOSABLE_GATEWAY="$url" npm run test:ui; fi
+      docker rm -f "$name" >/dev/null
+      return
+    fi
+    sleep 1
+  done
+  docker logs "$name" >&2
+  exit 1
+}
+if [ "$#" -gt 0 ]; then run_gateway "$1" "${2:-off}"; exit; fi
+run_gateway kong:3.9.5 postgres
+for version in 3.10.0.23 3.14.0.21 3.15.0.11 3.16.0.5; do
+  run_gateway "kong/kong-gateway:$version" off
+done

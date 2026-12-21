@@ -1,0 +1,23 @@
+# Moving from Konga 0.14
+
+This beta prioritizes Kong Gateway 3.x management. The original source remains in Git history. The Node 12, Sails 0.12, AngularJS, Bower, Grunt and native node-sass dependency trees have been retired. The new server stores no user or node database.
+
+1. Keep the old installation and its database backup separate. Recreate accounts and connections with the environment settings in the [README](../README.md). Do not copy the old environment file.
+2. Start with a read-only connection. Check the version, workspace, services, routes, plugins and upstream targets. Each configured node uses one set of upstream permissions.
+3. Test changes on a staging gateway. Kong validates the fields. Foreign references use UUIDs. Collection inputs accept comma-separated strings. Use JSON for nested records, expressions and values containing commas. On edit, set a field to `null` to clear it. Omitted fields stay unchanged.
+4. Verify consumer credentials, ACL groups and plugin configuration separately. Use Kong 3.x ACL `allow` and `deny` fields, and review legacy regular-expression routes against the [Kong breaking changes](https://developer.konghq.com/gateway/breaking-changes/).
+
+## Snapshot boundaries
+
+The `konga-reborn/1` JSON format covers the collections in [SnapshotsService](../api/services/SnapshotsService.js) and nested upstream targets. It excludes consumer credentials, ACL memberships, users, connection secrets and Enterprise-only resources such as RBAC policy. It is a configuration transfer aid. Maintain a separate tested database backup for disaster recovery.
+
+Use only a trusted file with an empty compatible destination. Import preserves UUIDs, creates dependencies first and stops at the first error. It does not delete existing entries, overwrite conflicts or roll back completed writes. Stay on the page until completion. Masked secrets and environment-specific references may need manual replacement. Recreate credentials and ACL memberships before directing traffic to the destination.
+
+## Work still to migrate
+
+- Existing Konga databases, legacy snapshot formats, scheduled backups and remote consumer imports.
+- In-app account and node administration, LDAP, automatic JWT issuance and finer-grained user permissions.
+- Scheduled API health checks, Slack and email alerts, Netdata dashboards and derived consumer access reports.
+- Helm packaging, per-connection client certificates, licensed Enterprise and hybrid integration tests.
+
+No Kong Manager sources are bundled. The reference checks used the [API service](https://github.com/Kong/kong-manager/blob/bddbcf1cc9554f9cc2bd093f6928219df4ed81cd/src/services/apiService.ts), [info store](https://github.com/Kong/kong-manager/blob/bddbcf1cc9554f9cc2bd093f6928219df4ed81cd/src/stores/info.ts) and [target health actions](https://github.com/Kong/kong-manager/blob/bddbcf1cc9554f9cc2bd093f6928219df4ed81cd/src/pages/upstreams/TargetList.vue).

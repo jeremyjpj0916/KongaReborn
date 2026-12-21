@@ -1,0 +1,19 @@
+_format_version: '3.0'
+services:
+  - name: inventory
+    url: https://inventory.example.org
+    tags: [internal]
+    routes:
+      - name: inventory-api
+        paths: [/inventory]
+  - name: checkout
+    host: checkout.example.org
+consumers:
+  - username: demo
+plugins:
+  - name: key-auth
+    service: inventory
+upstreams:
+  - name: checkout.example.org
+    targets:
+      - target: 192.0.2.1:8000

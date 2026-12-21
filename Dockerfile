@@ -1,24 +1,20 @@
-FROM node:12.16-alpine
-
-COPY . /app
-
+FROM node:26-bookworm-slim AS build
 WORKDIR /app
+COPY package*.json ./
+RUN npm ci --ignore-scripts
+COPY api/ api/
+COPY web/ web/
+COPY public/ public/
+COPY vite.config.js index.html ./
+RUN npm run build && npm prune --omit=dev --ignore-scripts
 
-RUN apk upgrade --update \
-    && apk add bash git ca-certificates \
-    && npm install -g bower \
-    && npm --unsafe-perm --production install \
-    && apk del git \
-    && rm -rf /var/cache/apk/* \
-        /app/.git \
-        /app/screenshots \
-        /app/test \
-    && adduser -H -S -g "Konga service owner" -D -u 1200 -s /sbin/nologin konga \
-    && mkdir /app/kongadata /app/.tmp \
-    && chown -R 1200:1200 /app/views /app/kongadata /app/.tmp
-
+FROM node:26-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=1337
+COPY --from=build /app/node_modules node_modules/
+COPY --from=build /app/dist dist/
+COPY api/ api/
+COPY app.js package.json LICENSE ./
+USER node
 EXPOSE 1337
-
-VOLUME /app/kongadata
-
-ENTRYPOINT ["/app/start.sh"]
+CMD ["node","app.js"]
