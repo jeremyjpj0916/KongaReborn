@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/jeremyjpj0916/KongaReborn/actions/workflows/ci.yml/badge.svg)](https://github.com/jeremyjpj0916/KongaReborn/actions/workflows/ci.yml)
 
-A self-hosted administration console for **Kong Gateway 3.x**. This beta modernizes [pantsel/konga](https://github.com/pantsel/konga) with Node.js, Fastify, Vue and Vite. Konga Reborn keeps Konga’s development history, MIT license and gateway workflows. This is an independent community project.
+A self-hosted administration console for **Kong Gateway 3.x**. It modernizes [pantsel/konga](https://github.com/pantsel/konga) with Node.js, Fastify, Vue and Vite. Konga Reborn keeps Konga’s development history, MIT license and gateway workflows. This is an independent community project.
 
 ![Konga Reborn overview connected to a local Kong 3.16 gateway](docs/overview.png)
 
@@ -68,14 +68,16 @@ Follow checkout traffic through a sample storefront on Kong OSS 3.9.5.
 
 ## Compatibility
 
-The [live test suite](test/live.js) runs against disposable Docker containers. These are the exact images checked for this beta.
+The [live test suite](test/live.js) runs against disposable Docker containers. These are the exact images checked for this release.
 
 | Gateway | Database | Verified behavior |
 | --- | --- | --- |
 | Kong OSS 3.9.5 | PostgreSQL 16 | Reads, create/update/delete, tags, relationships, credentials, target weights, snapshot restore, Chromium service and plugin workflow |
+| Kong OSS 3.9.5 hybrid control plane | PostgreSQL 16 | Same writes and snapshot restore, Chromium service and plugin workflow. A control plane reports no target health |
+| Kong Gateway 3.10.0.23, 3.14.0.21 without a license | PostgreSQL 16 | Same writes and snapshot restore in the default workspace, Chromium service and plugin workflow |
 | Kong Gateway 3.10.0.23, 3.14.0.21, 3.15.0.11, 3.16.0.5 | DB-less | Status, core collections, cursor pagination, entity and plugin schemas, target health and read-only enforcement |
 
-DB-less gateways and data planes are read-only in this console. Enterprise write operations require a writable Admin API and appropriate permissions. Licensed Enterprise writes, hybrid deployments and named workspaces have not been tested end to end. Konnect and Kong 1.x/2.x are outside this release’s scope. Check [Kong's release policy](https://developer.konghq.com/gateway/version-support-policy/) and [changelog](https://developer.konghq.com/gateway/changelog/) when selecting a gateway.
+DB-less gateways are read-only in this console. In a hybrid deployment, connect to the control plane. Data planes do not serve an Admin API. Enterprise write operations require a writable Admin API and appropriate permissions. Without a license, Kong Gateway 3.15 and later refuse every write, and the console shows Kong’s message. Features that need a license have not been tested end to end. These include named workspaces, consumer groups, RBAC and all writes on 3.15 or later. Konnect and Kong 1.x/2.x are outside this release’s scope. Check [Kong's release policy](https://developer.konghq.com/gateway/version-support-policy/) and [changelog](https://developer.konghq.com/gateway/changelog/) when selecting a gateway.
 
 ## Connecting to protected gateways
 
