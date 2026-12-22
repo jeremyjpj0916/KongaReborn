@@ -100,6 +100,16 @@ test('plan preserves supported relationships, optional nulls and external depend
   assert.deepEqual(actions.at(-1), ['plugins', plugin])
 })
 
+test('plan drops the consumer type that Kong Enterprise exports but refuses on import', () => {
+  const consumer = { ...row(), username: 'Demo' }
+  const vault = { ...row(), type: 'kept' }
+  const exported = { ...consumer, type: 0, username_lower: 'demo', created_at: 1000 }
+  assert.deepEqual(plan(file({ vaults: [vault], consumers: [exported] })), [
+    ['vaults', vault],
+    ['consumers', consumer],
+  ])
+})
+
 test('plan limits normalized JSON in UTF-8 bytes, including a multibyte final action', () => {
   const plugin = { ...row(), config: { text: 'é' } }
   const padding = MAX_WRITE_BYTES - Buffer.byteLength(JSON.stringify(plugin))

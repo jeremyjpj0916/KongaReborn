@@ -133,6 +133,8 @@ export function plan(file) {
     for (const name of ['updated_at', 'created_at', 'username_lower', 'cert_digest']) delete body[name]
     if (path === 'certificates') delete body.snis
     if (path === 'upstreams') delete body.targets
+    // Kong Enterprise returns this internal field but refuses it in a request.
+    if (path === 'consumers') delete body.type
     if (parent) delete body.upstream
     if (encoder.encode(JSON.stringify(body)).byteLength > MAX_WRITE_BYTES)
       throw new Error(label + ' exceeds the 1 MiB write limit')

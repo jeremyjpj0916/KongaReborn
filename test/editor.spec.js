@@ -509,3 +509,28 @@ test('default options send the default and a stored null stays distinguishable',
     { enabled: true, config: { policy: 'local', status: 429 } },
   ])
 })
+
+test('the consumer type that Kong Enterprise refuses is neither shown nor sent', async ({ gateway }) => {
+  const consumer = { id: crypto.randomUUID(), username: 'demo', custom_id: null, type: 0 }
+  gateway.get['/consumers'] = { data: [consumer] }
+  gateway.get['/schemas/consumers'] = {
+    fields: [
+      { username: { type: 'string' } },
+      { custom_id: { type: 'string' } },
+      { type: { type: 'integer', default: 0, required: true } },
+    ],
+  }
+  const page = await gateway.open('Consumers')
+  await button(page, 'Edit').click()
+  await page.locator('#custom_id').fill('c-1')
+  await expect(page.locator('#type')).toHaveCount(0)
+  await save(page)
+  await button(page, 'Edit').click()
+  await button(page, 'JSON').click()
+  await page.getByLabel('JSON', { exact: true }).fill(JSON.stringify({ ...consumer, custom_id: 'c-2' }))
+  await save(page)
+  expect(gateway.writes.map(({ payload }) => payload)).toEqual([
+    { custom_id: 'c-1' },
+    { custom_id: 'c-2' },
+  ])
+})

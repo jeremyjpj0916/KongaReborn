@@ -57,7 +57,12 @@ class PluginScopeError extends Error {}
 async function schemaFor(data) {
   if (!base) {
     const entity = await props.api('schemas/' + type)
-    const editable = fields(entity).filter(([key]) => !(nested && key === parent))
+    const editable = fields(entity).filter(
+      ([key]) =>
+        !(nested && key === parent) &&
+        // Kong Enterprise lists this internal field but refuses it in a request.
+        !(type === 'consumers' && key === 'type'),
+    )
     if (!editable.length) throw new Error('Missing schema fields')
     base = { ...entity, type: 'record', fields: editable.map(([k, v]) => ({ [k]: v })) }
   }

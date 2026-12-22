@@ -38,7 +38,8 @@ try {
   const call = (path, ...args) => request(`/api/${encodeURIComponent(node.id)}/${path}`, ...args)
   const info = await call('info')
   console.log('Gateway', info.version, info.edition, info.database)
-  assert.equal(info.database, mode)
+  assert.equal(info.database, mode === 'off' ? 'off' : 'postgres')
+  assert.equal(info.role, mode === 'hybrid' ? 'control_plane' : 'traditional')
   assert.equal(info.readOnly, mode === 'off')
   assert.ok(info.plugins.includes('key-auth'))
   assert.ok((await call('status')).server.total_requests >= 0)
@@ -55,8 +56,8 @@ try {
       `Kong ${info.version} ${name} unsupported fields: ${unsupported.join(', ')}`,
     )
   }
-  if (mode === 'postgres') {
-    await checkWrites(call, node, info.version)
+  if (mode !== 'off') {
+    await checkWrites(call, node, info)
     await checkCollections(call)
   } else {
     await checkPages(call)
@@ -73,7 +74,7 @@ async function checkCollections(call) {
   for (const name of Object.keys(collections)) {
     const { data } = await call(name)
     assert.ok(Array.isArray(data))
-    if (mode === 'postgres') assert.equal(data.length, 0, 'Expected empty ' + name)
+    if (mode !== 'off') assert.equal(data.length, 0, 'Expected empty ' + name)
   }
 }
 
@@ -159,7 +160,7 @@ async function checkCredentials(call, consumer) {
   return entries
 }
 
-async function checkWrites(call, node, version) {
+async function checkWrites(call, node, { version, role }) {
   const created = []
   async function create(path, body) {
     const { id } = await call(path, 'POST', body, 201)
@@ -191,7 +192,10 @@ async function checkWrites(call, node, version) {
   })
   const targets = `upstreams/${upstream}/targets`
   const target = await create(targets, { target: '192.0.2.1:8000' })
-  await checkHealth(call, upstream, target)
+  // A hybrid control plane proxies no traffic, so it reports no target health.
+  if (role === 'control_plane')
+    assert.equal((await onlyRow(call, `upstreams/${upstream}/health`, target)).health, undefined)
+  else await checkHealth(call, upstream, target)
   assert.equal((await call(targets + '/' + target, 'PATCH', { weight: 22 })).weight, 22)
 
   const service = await create('services', {
