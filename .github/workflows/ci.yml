@@ -35,7 +35,7 @@ jobs:
       - run: npm run build
       - name: Build and smoke test the runtime image with Compose
         if: matrix.node == 26
-        run: bash test/compose.sh konga-reborn:tested
+        run: bash test/compose.sh konga-reborn:tested-amd64
       - name: Install and smoke test the packaged CLI
         if: matrix.node == 26
         run: bash test/package.sh "$RUNNER_TEMP/release"
@@ -46,17 +46,16 @@ jobs:
           path: ${{ runner.temp }}/release/konga-reborn.tgz
           if-no-files-found: error
           retention-days: 7
-      # Runs on every build so a broken export is found before a release tag.
       - name: Export the tested image
         if: matrix.node == 26
-        run: docker image save konga-reborn:tested -o "$RUNNER_TEMP/release/image.tar"
+        run: docker image save konga-reborn:tested-amd64 -o "$RUNNER_TEMP/release/image-amd64.tar"
       - uses: actions/upload-artifact@v7
-        if: matrix.node == 26 && github.ref_type == 'tag'
+        if: matrix.node == 26
         with:
-          name: konga-reborn-image
-          path: ${{ runner.temp }}/release/image.tar
+          name: konga-reborn-image-amd64
+          path: ${{ runner.temp }}/release/image-amd64.tar
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ github.ref_type == 'tag' && 7 || 1 }}
       - if: matrix.node == 24
         run: |
           npx playwright install --with-deps chromium --only-shell
@@ -69,9 +68,52 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # Build and test on an ARM machine instead of emulating one.
+  image-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Build and smoke test the runtime image with Compose
+        run: bash test/compose.sh konga-reborn:tested-arm64
+      - name: Export the tested image
+        run: docker image save konga-reborn:tested-arm64 -o "$RUNNER_TEMP/image-arm64.tar"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: konga-reborn-image-arm64
+          path: ${{ runner.temp }}/image-arm64.tar
+          if-no-files-found: error
+          retention-days: ${{ github.ref_type == 'tag' && 7 || 1 }}
+
+  # Publish to a throwaway registry on every build, so a broken release step is
+  # found before a release tag.
+  rehearse:
+    needs: [test, image-arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      registry:
+        image: registry:3
+        ports: ['127.0.0.1:5000:5000']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: konga-reborn-image-*
+          merge-multiple: true
+      - run: bash scripts/publish-image.sh localhost:5000/konga-reborn 0.0.0 rehearsal .
+
   # Never grant write permissions to PR tests. Publish the same bytes that passed CI.
   publish:
-    needs: test
+    needs: rehearse
     if: github.repository == 'jeremyjpj0916/KongaReborn' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -102,8 +144,14 @@ jobs:
           echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           echo "CHANNEL=$channel" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v8
+        if: matrix.artifact == 'npm'
         with:
-          name: konga-reborn-${{ matrix.artifact }}
+          name: konga-reborn-npm
+      - uses: actions/download-artifact@v8
+        if: matrix.artifact == 'image'
+        with:
+          pattern: konga-reborn-image-*
+          merge-multiple: true
       - name: Publish npm package to GitHub Packages
         if: matrix.artifact == 'npm'
         env:
@@ -114,11 +162,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          image=ghcr.io/jeremyjpj0916/konga-reborn
-          docker image load -i image.tar
-          docker image tag konga-reborn:tested "$image:$VERSION"
-          docker image tag konga-reborn:tested "$image:$CHANNEL"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
-          docker push "$image:$VERSION"
-          docker push "$image:$CHANNEL"
+          bash scripts/publish-image.sh ghcr.io/jeremyjpj0916/konga-reborn "$VERSION" "$CHANNEL" .
