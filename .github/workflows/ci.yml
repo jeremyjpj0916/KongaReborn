@@ -46,8 +46,9 @@ jobs:
           path: ${{ runner.temp }}/release/konga-reborn.tgz
           if-no-files-found: error
           retention-days: 7
+      # Runs on every build so a broken export is found before a release tag.
       - name: Export the tested image
-        if: matrix.node == 26 && github.ref_type == 'tag'
+        if: matrix.node == 26
         run: docker image save konga-reborn:tested -o "$RUNNER_TEMP/release/image.tar"
       - uses: actions/upload-artifact@v7
         if: matrix.node == 26 && github.ref_type == 'tag'
