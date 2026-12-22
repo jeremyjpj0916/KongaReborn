@@ -12,7 +12,13 @@ export KONG_ADMIN_URL=http://west:8001
 compose() {
   docker compose --env-file /dev/null -p "$project" -f compose.yaml -f test/compose.yaml "$@"
 }
-trap 'compose down --volumes --rmi local --timeout 5' EXIT
+cleanup() {
+  compose down --volumes --timeout 5
+  # Some Compose versions remove every tag of the image with --rmi local,
+  # including the one kept for the release job. Remove only this run's tag.
+  docker image rm "$project-console" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
