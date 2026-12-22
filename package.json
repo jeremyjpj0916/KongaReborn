@@ -1,6 +1,6 @@
 {
   "name": "@jeremyjpj0916/konga-reborn",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Konga administration console for Kong Gateway 3.x",
   "type": "module",
   "bin": {
