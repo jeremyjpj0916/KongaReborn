@@ -4,7 +4,7 @@ The [CI workflow](../.github/workflows/ci.yml) runs for pull requests, merge que
 
 ## Install after publication
 
-Choose a version listed in the repository’s [packages](https://github.com/jeremyjpj0916?tab=packages). The examples use the prerelease channel `next`. Pin the full version for repeatable deployments. Prepare an environment file as described in [Build from source](build.md#2-configure-the-console).
+Choose a version listed in the repository’s [packages](https://github.com/jeremyjpj0916?tab=packages). The examples use the stable channel `latest`. Prereleases use `next`. Pin the full version for repeatable deployments. Prepare an environment file as described in [Build from source](build.md#2-configure-the-console).
 
 ### GitHub Packages with npm
 
@@ -12,7 +12,7 @@ Follow [GitHub's npm authentication instructions](https://docs.github.com/en/pac
 
 ```sh
 npm login --scope=@jeremyjpj0916 --auth-type=legacy --registry=https://npm.pkg.github.com
-npm install --global @jeremyjpj0916/konga-reborn@next
+npm install --global @jeremyjpj0916/konga-reborn@latest
 konga-reborn
 ```
 
@@ -24,7 +24,7 @@ The image targets Linux amd64. For restricted packages, [sign in to GHCR](https:
 
 ```sh
 docker run --rm --env-file .env --add-host host.docker.internal:host-gateway \
-  -p 127.0.0.1:1337:1337 ghcr.io/jeremyjpj0916/konga-reborn:next
+  -p 127.0.0.1:1337:1337 ghcr.io/jeremyjpj0916/konga-reborn:latest
 ```
 
 ## Publish as a maintainer
